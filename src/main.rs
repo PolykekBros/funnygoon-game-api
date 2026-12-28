@@ -4,6 +4,7 @@ mod config;
 mod error;
 mod lua;
 mod models;
+mod ratelimit;
 mod state;
 mod ws;
 
@@ -44,6 +45,10 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
     tracing::info!("funnygoon-game-api listening on {bind_addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

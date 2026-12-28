@@ -4,9 +4,10 @@ use crate::error::{ApiError, ApiResult};
 use crate::models::Host;
 use crate::state::AppState;
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use serde::Deserialize;
 use serde_json::json;
+use std::net::SocketAddr;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateHost {
@@ -16,8 +17,12 @@ pub struct CreateHost {
 /// POST /api/hosts — register a host and receive a bearer token (returned once).
 pub async fn create_host(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(body): Json<CreateHost>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if !state.host_rl.lock().unwrap().check(addr.ip()) {
+        return Err(ApiError::RateLimited);
+    }
     if body.display_name.trim().is_empty() {
         return Err(ApiError::BadRequest("display_name is required".into()));
     }

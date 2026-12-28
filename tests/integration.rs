@@ -756,6 +756,31 @@ async fn room_capacity_is_enforced() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_message_throttle() {
+    let room = setup_room_with("ping_pong", json!({}), 1).await;
+    let (pid, ptoken) = &room.players[0];
+    let mut ws = connect_player(&room.code, pid, ptoken).await;
+
+    // Default WS_RATE_PER_SEC=10 → burst 20; flooding must trip the throttle.
+    for _ in 0..40 {
+        send_json(&mut ws, json!({ "type": "ping" })).await;
+    }
+    recv_matching(&mut ws, |v| {
+        v["type"] == "error"
+            && v["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("rate limited"))
+    })
+    .await;
+
+    // The connection stays usable after the bucket refills.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    send_json(&mut ws, json!({ "type": "ping" })).await;
+    recv_matching(&mut ws, |v| v["type"] == "pong").await;
+}
+
 /// Read WS messages until one matches the predicate (with a timeout).
 async fn recv_matching<S>(ws: &mut S, pred: impl Fn(&Value) -> bool) -> Value
 where

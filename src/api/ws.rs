@@ -81,6 +81,10 @@ async fn handle_socket(
     // Request a state snapshot (supports reconnect).
     send_cmd(&state, &code, RoomCommand::Snapshot { role, player_id }).await;
 
+    // Per-connection message throttle: burst 2x the sustained rate.
+    let rate = state.config.ws_rate_per_sec;
+    let mut throttle = crate::ratelimit::RateLimiter::<()>::new(rate * 2, rate as f64);
+
     loop {
         tokio::select! {
             msg = rx.recv() => {
@@ -102,6 +106,17 @@ async fn handle_socket(
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        if !throttle.check(()) {
+                            let err = ServerMessage::Error {
+                                message: "rate limited: slow down".into(),
+                            };
+                            if let Ok(text) = serde_json::to_string(&err)
+                                && socket.send(Message::Text(text.into())).await.is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
                         if let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) {
                             handle_client_message(&state, &code, role, player_id, client_msg).await;
                         }

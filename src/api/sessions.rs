@@ -6,9 +6,10 @@ use crate::state::AppState;
 use crate::ws::runtime::{RoomRuntime, parse_playlist};
 use crate::ws::{Outgoing, PlayerScore, Room, RoomCommand};
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use serde::Deserialize;
 use serde_json::json;
+use std::net::SocketAddr;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -87,9 +88,13 @@ pub async fn get_session(
 /// POST /api/sessions/:code/join — a player joins, receives a reconnect token.
 pub async fn join_session(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(code): Path<String>,
     Json(body): Json<JoinSession>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if !state.join_rl.lock().unwrap().check(addr.ip()) {
+        return Err(ApiError::RateLimited);
+    }
     if body.name.trim().is_empty() {
         return Err(ApiError::BadRequest("name is required".into()));
     }

@@ -16,6 +16,8 @@ pub enum ApiError {
     BadRequest(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    #[error("rate limited")]
+    RateLimited,
     #[error("database error")]
     Database(#[from] sqlx::Error),
     #[error("internal error")]
@@ -42,6 +44,11 @@ impl ApiError {
             ),
             ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, "bad_request", m.clone()),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone()),
+            ApiError::RateLimited => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "too many requests, slow down".into(),
+            ),
             ApiError::Database(e) => {
                 tracing::error!(error = %e, "database error");
                 (

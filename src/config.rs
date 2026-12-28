@@ -13,6 +13,8 @@ pub struct Config {
     pub bootstrap_host_token: Option<String>,
     /// Maximum players per room (join is rejected with 409 when full).
     pub max_players: usize,
+    /// Sustained WS messages per second per connection (burst = 2x).
+    pub ws_rate_per_sec: u32,
 }
 
 impl Config {
@@ -31,6 +33,10 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(12),
+            ws_rate_per_sec: env::var("WS_RATE_PER_SEC")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(10),
         })
     }
 }

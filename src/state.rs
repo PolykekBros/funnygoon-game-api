@@ -1,8 +1,10 @@
 use crate::config::Config;
+use crate::ratelimit::RateLimiter;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
 
 /// Shared application state injected into every handler.
@@ -13,6 +15,10 @@ pub struct AppState {
     /// Live rooms keyed by room code. Authoritative runtime state lives here;
     /// the database holds the durable record and final results.
     pub rooms: Arc<RwLock<HashMap<String, crate::ws::Room>>>,
+    /// Per-IP limiter for host registration (burst 60, 1/s sustained).
+    pub host_rl: Arc<Mutex<RateLimiter<IpAddr>>>,
+    /// Per-IP limiter for room joins (burst 60, 2/s sustained).
+    pub join_rl: Arc<Mutex<RateLimiter<IpAddr>>>,
 }
 
 impl AppState {
@@ -28,6 +34,8 @@ impl AppState {
             db,
             config: Arc::new(config),
             rooms: Arc::new(RwLock::new(HashMap::new())),
+            host_rl: Arc::new(Mutex::new(RateLimiter::new(60, 1.0))),
+            join_rl: Arc::new(Mutex::new(RateLimiter::new(60, 2.0))),
         })
     }
 }

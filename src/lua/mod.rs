@@ -62,6 +62,16 @@ impl RoundEngine {
         globals.set("players", players_tbl)?;
         globals.set("config", json_to_lua(&lua, config)?)?;
 
+        // Optional question pack: games/<module>/questions.json -> `questions` global.
+        let pack_path = module_dir.join("questions.json");
+        let pack = if pack_path.exists() {
+            let raw = std::fs::read_to_string(&pack_path).map_err(mlua::Error::external)?;
+            serde_json::from_str::<serde_json::Value>(&raw).map_err(mlua::Error::external)?
+        } else {
+            serde_json::json!([])
+        };
+        globals.set("questions", json_to_lua(&lua, &pack)?)?;
+
         let script =
             std::fs::read_to_string(module_dir.join("round.lua")).map_err(mlua::Error::external)?;
         lua.load(&script).set_name("round.lua").exec()?;
@@ -297,6 +307,49 @@ mod tests {
             LuaCommand::FinishRound
         ));
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn question_pack_is_injected() {
+        let dir = std::env::temp_dir().join(format!("fg-pack-{}", uuid::Uuid::new_v4()));
+        write_round(
+            &dir,
+            r#"
+            function on_start()
+                render_screen({ type = "text_display", title = questions[1].text, n = #questions })
+            end
+            "#,
+        );
+        std::fs::write(
+            dir.join("questions.json"),
+            r#"[{"text":"Первый?"},{"text":"Второй?"}]"#,
+        )
+        .unwrap();
+        let engine = RoundEngine::load(&dir, &[], &serde_json::json!({})).unwrap();
+        engine.on_start().unwrap();
+        let cmds = engine.drain_commands();
+        let LuaCommand::RenderScreen(view) = &cmds[0] else {
+            panic!("expected render_screen");
+        };
+        assert_eq!(view["title"], "Первый?");
+        assert_eq!(view["n"], 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn missing_pack_defaults_to_empty() {
+        let dir = std::env::temp_dir().join(format!("fg-nopack-{}", uuid::Uuid::new_v4()));
+        write_round(
+            &dir,
+            r#"function on_start() render_screen({ type = "text_display", n = #questions }) end"#,
+        );
+        let engine = RoundEngine::load(&dir, &[], &serde_json::json!({})).unwrap();
+        engine.on_start().unwrap();
+        let LuaCommand::RenderScreen(view) = &engine.drain_commands()[0] else {
+            panic!("expected render_screen");
+        };
+        assert_eq!(view["n"], 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -115,6 +115,10 @@ pub enum ServerMessage {
     Timer {
         seconds: u32,
     },
+    /// Client-side sound effect trigger from Lua (`play_sound("tick")`).
+    Sound {
+        name: String,
+    },
     Error {
         message: String,
     },

@@ -236,6 +236,9 @@ impl RoomRuntime {
                         Some(Instant::now() + Duration::from_secs(seconds as u64));
                     self.broadcast(Outgoing::all(ServerMessage::Timer { seconds }));
                 }
+                LuaCommand::PlaySound { name } => {
+                    self.broadcast(Outgoing::all(ServerMessage::Sound { name }));
+                }
                 LuaCommand::FinishRound => finish = true,
             }
         }

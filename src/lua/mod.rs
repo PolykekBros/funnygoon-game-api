@@ -33,6 +33,10 @@ pub enum LuaCommand {
     StartTimer {
         seconds: u32,
     },
+    /// Client-side sound effect trigger, e.g. `play_sound("tick")`.
+    PlaySound {
+        name: String,
+    },
     FinishRound,
 }
 
@@ -140,6 +144,16 @@ impl RoundEngine {
                 "start_timer",
                 lua.create_function(move |_, seconds: u32| {
                     q.lock().unwrap().push(LuaCommand::StartTimer { seconds });
+                    Ok(())
+                })?,
+            )?;
+        }
+        {
+            let q = commands.clone();
+            globals.set(
+                "play_sound",
+                lua.create_function(move |_, name: String| {
+                    q.lock().unwrap().push(LuaCommand::PlaySound { name });
                     Ok(())
                 })?,
             )?;
@@ -278,6 +292,7 @@ mod tests {
                 render_screen({ type = "text_display", title = "hi" })
                 add_score("p1", 100)
                 start_timer(5)
+                play_sound("tick")
             end
             function on_player_action(id, payload)
                 render_player(id, { type = "text_display", text = payload.text })
@@ -290,10 +305,11 @@ mod tests {
 
         engine.on_start().unwrap();
         let cmds = engine.drain_commands();
-        assert_eq!(cmds.len(), 3);
+        assert_eq!(cmds.len(), 4);
         assert!(matches!(cmds[0], LuaCommand::RenderScreen(_)));
         assert!(matches!(cmds[1], LuaCommand::AddScore { points: 100, .. }));
         assert!(matches!(cmds[2], LuaCommand::StartTimer { seconds: 5 }));
+        assert!(matches!(&cmds[3], LuaCommand::PlaySound { name } if name == "tick"));
         assert!(engine.drain_commands().is_empty());
 
         engine

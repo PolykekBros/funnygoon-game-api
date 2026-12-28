@@ -96,10 +96,22 @@ The round calls back into the core:
 - `start_timer(seconds)`
 - `finish_round()`
 
-The engine also injects two globals before `on_start`: `players` (roster:
-`{ id, name, emoji, score, is_active }`) and `config` (the round's `config`
-object from the game playlist). Lua scripts run sandboxed — `os`, `io`,
-`package`, `debug`, `dofile`, `loadfile` are removed.
+The engine also injects three globals before `on_start`: `players` (roster:
+`{ id, name, emoji, score }`), `config` (the round's `config` object from the
+game playlist), and `questions` (contents of `games/<module>/questions.json`,
+or `[]` when absent). Lua scripts run sandboxed — `os`, `io`, `package`,
+`debug`, `dofile`, `loadfile` are removed.
+
+## Shipped rounds (Stage 3)
+
+| Module             | Player payloads                          | Host actions                                    |
+|--------------------|------------------------------------------|-------------------------------------------------|
+| `funniest_answer`  | `{text}` (input), `{choice: owner_id}` (vote) | `show`, `next`, `vote`, `end_vote`, `finish` |
+| `guess_the_answer` | `{text}`                                 | `show`, `reveal`, `award:<player_id>`, `next`, `finish` |
+| `betting`          | `{choice: "a"\|"b"}`, `{stake, guess}`   | `stake`, `resolve` (`{number, side}`), `finish` |
+
+All rounds also accept `ping_pong`-style flow: rounds end via `finish_round()`
+and the runtime advances the playlist automatically.
 
 > **Status:** Stage 2 is implemented. Starting a session spawns a room runtime
 > actor that owns the Lua engine, sequences the playlist, drains the command

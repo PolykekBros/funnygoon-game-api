@@ -33,15 +33,19 @@ server, with client-facing contracts noted.
 - [x] Test round `ping_pong` proving Lua → Rust → client → click → Rust → Lua.
 - [ ] Room settings (capacity, timers override) — deferred to Stage 4 polish.
 
-## Stage 3 — Round modules 1, 2, 4 🔜 (next)
+## Stage 3 — Round modules 1, 2, 4 ✅ (done)
 
-- [ ] `funniest_answer.lua` (reference scaffold exists; finish + test).
-- [ ] `guess_the_answer.lua` (unique questions per player; host reveals + awards).
-- [ ] `betting.lua` (binary choice → stake + number guess → bank redistribution,
-      tie handling).
-- [ ] Question-pack JSON loading alongside scripts.
+- [x] `funniest_answer` — input → host reveal cards → per-player voting
+      (own answer excluded) → tally + results; config-driven timers/scoring.
+- [x] `guess_the_answer` — unique shuffled questions per player; host reveals
+      answers and awards points by tapping player buttons (idempotent).
+- [x] `betting` — binary choice → stake + number guess (stake clamped to bank)
+      → closest correct-side guesses split the losers' bank; ties split evenly.
+- [x] Question-pack JSON loading (`games/<module>/questions.json` → `questions`
+      global in Lua).
+- [x] Unit tests driving the real scripts + end-to-end WS tests per round.
 
-## Stage 4 — Modules 3, 5 + polish + deploy
+## Stage 4 — Modules 3, 5 + polish + deploy 🔜 (next)
 
 - [ ] `truth_or_lie.lua` (storyteller queue + host scoring remote).
 - [ ] `word_blitz.lua` (elimination timer; host "out" buttons; last-player bonus).

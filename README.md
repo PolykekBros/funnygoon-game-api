@@ -52,10 +52,11 @@ compose.yaml Podman compose for PostgreSQL
 
 ## Status
 
-Stages 1–2 are done: REST + rooms + lobby, and the Lua engine wired into a live
-room runtime (SDUI render loop, timers, round sequencing, reconnect) proven by
-the `ping_pong` test round and integration tests. Stage 3 (real round modules)
-is next — see [docs/roadmap.md](docs/roadmap.md).
+Stages 1–3 are done: REST + rooms + lobby, the Lua engine wired into a live
+room runtime (SDUI render loop, timers, round sequencing, reconnect), and three
+playable rounds — `funniest_answer`, `guess_the_answer`, `betting` — with
+question packs and full test coverage. Stage 4 (`truth_or_lie`, `word_blitz`,
+sounds, deploy) is next — see [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 

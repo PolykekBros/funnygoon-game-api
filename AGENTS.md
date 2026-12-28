@@ -102,10 +102,11 @@ There is **no compile-time DB dependency**: all queries use runtime
 
 ## Roadmap status
 
-See [docs/roadmap.md](docs/roadmap.md). Stage 1 (REST + rooms + lobby +
-integration tests) and Stage 2 (Lua engine + room runtime + SDUI render loop,
-proven by the `ping_pong` round) are **done**. Stage 3 (real round modules:
-`funniest_answer`, `guess_the_answer`, `betting`) is the next milestone.
+See [docs/roadmap.md](docs/roadmap.md). Stages 1–3 are **done**: REST + rooms +
+lobby, Lua engine + room runtime + SDUI render loop, and the three real round
+modules (`funniest_answer`, `guess_the_answer`, `betting`) with question packs,
+unit tests, and end-to-end WS tests. Stage 4 (`truth_or_lie`, `word_blitz`,
+sounds, static hosting, deploy) is the next milestone.
 
 ## Git workflow
 

@@ -102,13 +102,14 @@ There is **no compile-time DB dependency**: all queries use runtime
 
 ## Roadmap status
 
-See [docs/roadmap.md](docs/roadmap.md). Stages 1–4 are **done**: REST + rooms +
+See [docs/roadmap.md](docs/roadmap.md). Stages 1–5 are **done**: REST + rooms +
 lobby, Lua engine + room runtime + SDUI render loop, all five round modules
 (`funniest_answer`, `guess_the_answer`, `betting`, `truth_or_lie`, `word_blitz`)
 with question packs, sound triggers, unit + end-to-end WS tests, Flutter Web
-static hosting (`WEB_DIR`), and a Podman container image with deploy docs
-([docs/deploy.md](docs/deploy.md)). Remaining: reconnect/load polish and the
-cross-cutting items (rate limiting, observability, crash recovery).
+static hosting (`WEB_DIR`), a Podman container image with deploy docs
+([docs/deploy.md](docs/deploy.md)), and hardening: room capacity
+(`MAX_PLAYERS`), per-IP + per-connection rate limiting, `/metrics`, and
+reconnect/load tests. Remaining: admin moderation, crash recovery, accounts.
 
 ## Git workflow
 

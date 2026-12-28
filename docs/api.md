@@ -13,6 +13,7 @@ Auth: send `Authorization: Bearer <host-token>` where marked 🔒.
 | Method | Path        | Auth | Description           |
 |--------|-------------|------|-----------------------|
 | GET    | `/healthz`  | —    | Liveness probe        |
+| GET    | `/metrics`  | —    | Prometheus text metrics (rooms, connections, counters) |
 
 ## Hosts
 
@@ -106,6 +107,18 @@ Lua state and broadcasts stay consistent). A `scores` message is broadcast.
 ```
 
 Session `status` values: `lobby` → `running` → `finished` (or `aborted`).
+
+## Limits
+
+- **Room capacity**: `MAX_PLAYERS` (default 12) players per room; joining a
+  full room returns `409` with `"room is full"`. A kicked player frees a slot.
+- **Rate limiting** (token bucket, per client IP): host registration bursts
+  up to 60 then 1/s; joins burst up to 60 then 2/s. Exceeding returns `429`
+  with code `rate_limited`.
+- **WS throttle**: each connection may send `WS_RATE_PER_SEC` (default 10)
+  messages/s sustained, burst 2×. Excess messages are dropped and answered
+  with `{ "type": "error", "message": "rate limited: slow down" }`; the
+  connection stays open.
 
 ## WebSocket
 

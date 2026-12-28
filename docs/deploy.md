@@ -47,6 +47,8 @@ podman run -d --name funnygoon-app \
 | `GAMES_DIR`            | `/app/games`                     | Lua round modules directory          |
 | `WEB_DIR`              | `/app/web`                       | Flutter Web files; missing/empty dir = API only |
 | `BOOTSTRAP_HOST_TOKEN` | unset                            | Dev convenience; leave unset in prod |
+| `MAX_PLAYERS`          | `12`                             | Room capacity; join returns 409 when full |
+| `WS_RATE_PER_SEC`      | `10`                             | WS messages/s per connection (burst 2×) |
 | `RUST_LOG`             | `funnygoon_game_api=info,…`      | Log filter                           |
 
 ## Single-binary deploy (no container)

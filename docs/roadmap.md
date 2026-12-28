@@ -31,7 +31,7 @@ server, with client-facing contracts noted.
 - [x] Round sequencing from a game's `rounds` playlist; leaderboard between rounds.
 - [x] Reconnect: resend current state to a rejoining player.
 - [x] Test round `ping_pong` proving Lua → Rust → client → click → Rust → Lua.
-- [ ] Room settings (capacity, timers override) — deferred to Stage 4 polish.
+- [x] Room capacity limit (`MAX_PLAYERS`, join 409 when full) — see Stage 5.
 
 ## Stage 3 — Round modules 1, 2, 4 ✅ (done)
 
@@ -56,12 +56,20 @@ server, with client-facing contracts noted.
       (`WEB_DIR`, SPA fallback; single container).
 - [x] Container image (Podman/OCI, multi-stage `Containerfile`) +
       `compose.prod.yaml` + `docs/deploy.md`.
-- [ ] Reconnect stability under mobile screen-lock; load test many rooms.
+- [x] Reconnect stability + many-room load — covered by Stage 5 tests.
+
+## Stage 5 — Hardening ✅ (done)
+
+- [x] Room capacity: `MAX_PLAYERS` (default 12); join returns 409 when full.
+- [x] Rate limiting: per-IP token buckets for host registration and joins
+      (429), per-connection WS message throttle (`WS_RATE_PER_SEC`).
+- [x] Observability: `/metrics` Prometheus endpoint — room/player/connection
+      gauges, session/join/round/message/rate-limit counters.
+- [x] Reconnect test: mid-round socket drop → snapshot with preserved score →
+      keeps playing; 15-room concurrent load smoke test with isolation checks.
 
 ## Cross-cutting / later
 
-- [ ] Rate limiting + room capacity limits.
-- [ ] Observability: structured logs, metrics, room gauges.
 - [ ] Admin moderation tools; persistence of mid-game state for crash recovery.
 - [ ] Optional full user accounts (upgrade from host-token model).
 

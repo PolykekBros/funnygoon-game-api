@@ -7,6 +7,11 @@
 --
 -- config: question, options = { {id, label}, {id, label} }, max_number,
 --         timers.choice / timers.stake, min_stake.
+--
+-- Итоги (stake): ведущий жмёт «Победило: <сторона>» (host_action "side:<id>"),
+-- получает TextInput и вводит реальное число (host_action "resolve",
+-- payload = { text = "<число>" }). Прямой resolve с { number, side } тоже
+-- поддерживается (тесты, старые клиенты).
 
 local cfg = config or {}
 local timers = cfg.timers or {}
@@ -25,6 +30,7 @@ local phase = "choice"
 local choices = {}   -- player_id -> option id
 local bets = {}      -- player_id -> { stake = n, guess = n }
 local scores = {}    -- player_id -> текущий счёт (из ростера)
+local pending_side = nil -- выбранная ведущим победившая сторона (ждём число)
 
 local function host_buttons(buttons)
     render_host({ type = "button_grid", buttons = buttons })
@@ -48,7 +54,10 @@ local function begin_stake()
     phase = "stake"
     bets = {}
     render_screen({ type = "text_display", title = "Делайте ставки!", text = question })
-    host_buttons({ { id = "resolve", label = "Подвести итоги" } })
+    host_buttons({
+        { id = "side:a", label = "Победило: " .. option_label("a") },
+        { id = "side:b", label = "Победило: " .. option_label("b") },
+    })
     for _, p in ipairs(players) do
         local bank = scores[p.id] or 0
         local max_stake = math.max(MIN_STAKE, bank)
@@ -163,8 +172,30 @@ end
 function on_host_action(action, payload)
     if action == "stake" and phase == "choice" then
         begin_stake()
+    elseif action:sub(1, 5) == "side:" and phase == "stake" then
+        -- Ведущий выбрал победившую сторону; теперь ждём реальное число.
+        pending_side = action:sub(6)
+        render_host({
+            type = "text_input",
+            prompt = "Реальное число (0.." .. MAX_NUMBER .. "), победил(а): " .. option_label(pending_side),
+            max_length = 3,
+        })
     elseif action == "resolve" and phase == "stake" then
-        resolve(payload or {})
+        -- payload = { number, side } (прямой вызов) или { text = "<число>" }
+        -- (TextInput после выбора стороны «side:<id>»).
+        local p = payload or {}
+        local side = p.side or pending_side
+        local number = p.number
+        if number == nil and p.text ~= nil then number = tonumber(p.text) end
+        if side and number then
+            resolve({ number = number, side = side })
+        else
+            render_host({
+                type = "text_input",
+                prompt = "Введите число 0.." .. MAX_NUMBER .. (side and (" (победил(а): " .. option_label(side) .. ")") or ""),
+                max_length = 3,
+            })
+        end
     elseif action == "finish" and phase == "results" then
         finish_round()
     end

@@ -112,7 +112,7 @@ or `[]` when absent). Lua scripts run sandboxed — `os`, `io`, `package`,
 |--------------------|------------------------------------------|-------------------------------------------------|
 | `funniest_answer`  | `{text}` (input), `{choice: owner_id}` (vote) | `show`, `next`, `vote`, `end_vote`, `finish` |
 | `guess_the_answer` | `{text}`                                 | `show`, `reveal`, `award:<player_id>`, `next`, `finish` |
-| `betting`          | `{choice: "a"\|"b"}`, `{stake, guess}`   | `stake`, `resolve` (`{number, side}`), `finish` |
+| `betting`          | `{choice: "a"\|"b"}`, `{stake, guess}`   | `stake`, `side:<id>` → number input, `resolve` (`{number, side}` or `{text}`), `finish` |
 | `truth_or_lie`     | `{choice: "truth"\|"lie"}` (storyteller excluded) | `vote`, `truth`, `lie`, `plus:<pid>`, `minus:<pid>`, `next`, `finish` |
 | `word_blitz`       | — (phones idle)                          | `out:<player_id>`, `reset`, `finish`            |
 
@@ -128,5 +128,7 @@ and the runtime advances the playlist automatically.
 
 A player whose phone locks reconnects by opening the same WS URL with their
 original `player_id` + `reconnect_token`. On connect the server sends a `state`
-snapshot for the role (lobby view, or the running game's current scores/round
-info), so a rejoining client can rebuild its UI immediately.
+snapshot for the role — in the lobby it contains `{status: "lobby", scores}`
+(built from the live roster); during a running game it contains
+`{status, round_index, total_rounds, module, scores}` — so a rejoining client
+can rebuild its UI immediately.

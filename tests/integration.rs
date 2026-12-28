@@ -526,6 +526,13 @@ async fn websocket_betting_flow() {
         v["type"] == "render" && v["view"]["type"] == "betting_control"
     })
     .await;
+    // Host now gets side buttons instead of a bare resolve button.
+    recv_matching(&mut host, |v| {
+        v["type"] == "render"
+            && v["view"]["type"] == "button_grid"
+            && v["view"]["buttons"][0]["id"] == "side:a"
+    })
+    .await;
 
     player_action(&mut ws1, json!({ "stake": 10, "guess": 10 })).await;
     player_action(&mut ws2, json!({ "stake": 10, "guess": 15 })).await;
@@ -819,6 +826,38 @@ async fn metrics_endpoint_reports_activity() {
     );
     assert!(counter(&after, "funnygoon_rooms") >= 1);
     assert!(after.contains("# TYPE funnygoon_ws_connections gauge"));
+
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn lobby_connect_gets_state_snapshot() {
+    let room = setup_room_with("ping_pong", json!({}), 1).await;
+    let (pid, ptoken) = &room.players[0];
+
+    // Before the game starts there is no runtime actor; each role must still
+    // receive a lobby snapshot with the current roster on connect.
+    let mut screen = connect_screen(&room.code).await;
+    let state = recv_matching(&mut screen, |v| v["type"] == "state").await;
+    assert_eq!(state["role"], "screen");
+    assert_eq!(state["view"]["status"], "lobby");
+    assert_eq!(state["view"]["scores"][0]["player_id"], pid.as_str());
+
+    let mut host = connect_host(&room.code, &room.token).await;
+    let state = recv_matching(&mut host, |v| v["type"] == "state").await;
+    assert_eq!(state["role"], "host");
+    assert_eq!(state["view"]["status"], "lobby");
+
+    let mut player = connect_player(&room.code, pid, ptoken).await;
+    let state = recv_matching(&mut player, |v| v["type"] == "state").await;
+    assert_eq!(state["role"], "player");
+    assert_eq!(state["view"]["status"], "lobby");
 
     post(
         &format!("/api/sessions/{}/finish", room.code),

@@ -354,6 +354,52 @@ fn betting_stake_is_clamped_to_bank() {
     );
 }
 
+fn host_views(cmds: &[LuaCommand]) -> Vec<Value> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            LuaCommand::RenderHost(v) => Some(v.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn betting_side_buttons_then_number_input() {
+    let e = load_with_scores("betting", &[("p1", 500), ("p2", 500)], json!({}));
+    betting_at_stake(&e, &[("p1", "a"), ("p2", "b")]);
+    e.on_player_action("p1", json!({"stake": 100, "guess": 10}))
+        .unwrap();
+    e.on_player_action("p2", json!({"stake": 100, "guess": 12}))
+        .unwrap();
+    e.drain_commands();
+
+    // Host picks the winning side -> gets a number input prompt.
+    e.on_host_action("side:a", json!({})).unwrap();
+    let views = host_views(&e.drain_commands());
+    let input = views.last().unwrap();
+    assert_eq!(input["type"], "text_input");
+    assert!(input["prompt"].as_str().unwrap().contains("Мандарины"));
+
+    // Host types the actual number as text -> resolve with the pending side.
+    // Bank = 200 (both stakes); p1 guessed exactly right and takes it all.
+    e.on_host_action("resolve", json!({"text": "10"})).unwrap();
+    assert_eq!(
+        sorted_scores(&e.drain_commands()),
+        vec![("p1".into(), 200), ("p2".into(), -100)]
+    );
+}
+
+#[test]
+fn betting_resolve_without_side_reprompts() {
+    let e = load_with_scores("betting", &[("p1", 500)], json!({}));
+    betting_at_stake(&e, &[("p1", "a")]);
+    // No side chosen yet: resolve with only a number must not settle the round.
+    e.on_host_action("resolve", json!({"number": 10})).unwrap();
+    let cmds = e.drain_commands();
+    assert!(score_cmds(&cmds).is_empty());
+    assert_eq!(host_views(&cmds).last().unwrap()["type"], "text_input");
+}
+
 #[test]
 fn truth_or_lie_queue_voting_and_manual_awards() {
     let e = load("truth_or_lie", &["p1", "p2", "p3"], json!({}));

@@ -78,8 +78,39 @@ async fn handle_socket(
         }
     };
 
-    // Request a state snapshot (supports reconnect).
-    send_cmd(&state, &code, RoomCommand::Snapshot { role, player_id }).await;
+    // Request a state snapshot (supports reconnect). While the game is
+    // running the runtime actor answers; in the lobby there is no runtime,
+    // so build the snapshot from the live room roster here.
+    let running = {
+        let rooms = state.rooms.read().await;
+        match rooms.get(&code) {
+            Some(room) if room.cmd.is_some() => true,
+            Some(room) => {
+                let view = serde_json::json!({
+                    "status": room.status,
+                    "scores": room.players.values().collect::<Vec<_>>(),
+                });
+                let out = match role {
+                    Role::Screen => {
+                        crate::ws::Outgoing::screen(ServerMessage::State { role, view })
+                    }
+                    Role::Host => crate::ws::Outgoing::host(ServerMessage::State { role, view }),
+                    Role::Player => match player_id {
+                        Some(id) => {
+                            crate::ws::Outgoing::player(id, ServerMessage::State { role, view })
+                        }
+                        None => crate::ws::Outgoing::all(ServerMessage::State { role, view }),
+                    },
+                };
+                room.broadcast(out);
+                false
+            }
+            None => false,
+        }
+    };
+    if running {
+        send_cmd(&state, &code, RoomCommand::Snapshot { role, player_id }).await;
+    }
 
     // Per-connection message throttle: burst 2x the sustained rate.
     let rate = state.config.ws_rate_per_sec;

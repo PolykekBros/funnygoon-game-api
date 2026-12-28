@@ -1,0 +1,7 @@
+target
+.venv
+.git
+.env
+*.log
+docs
+.DS_Store

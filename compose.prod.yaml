@@ -1,0 +1,38 @@
+# Full-stack Podman compose: PostgreSQL + the game server container.
+# Build:  podman build -t funnygoon-game-api -f Containerfile .
+# Start:  podman compose -f compose.prod.yaml up -d
+# Stop:   podman compose -f compose.prod.yaml down
+services:
+  db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: funnygoon-db
+    environment:
+      POSTGRES_USER: funnygoon
+      POSTGRES_PASSWORD: funnygoon
+      POSTGRES_DB: funnygoon
+    volumes:
+      - funnygoon-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U funnygoon"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    image: localhost/funnygoon-game-api:latest
+    container_name: funnygoon-app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://funnygoon:funnygoon@db:5432/funnygoon
+      BIND_ADDR: 0.0.0.0:8080
+      GAMES_DIR: /app/games
+      WEB_DIR: /app/web
+      RUST_LOG: funnygoon_game_api=info,tower_http=info
+    ports:
+      - "8090:8080"
+    restart: unless-stopped
+
+volumes:
+  funnygoon-pgdata:

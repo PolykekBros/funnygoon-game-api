@@ -555,6 +555,171 @@ async fn websocket_betting_flow() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_truth_or_lie_flow() {
+    let room = setup_room_with("truth_or_lie", json!({}), 2).await;
+    let (p1, t1) = &room.players[0];
+    let (p2, t2) = &room.players[1];
+
+    let mut screen = connect_screen(&room.code).await;
+    let mut host = connect_host(&room.code, &room.token).await;
+    let mut ws1 = connect_player(&room.code, p1, t1).await;
+    let mut ws2 = connect_player(&room.code, p2, t2).await;
+
+    post(
+        &format!("/api/sessions/{}/start", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+    // The shuffled queue picks a storyteller; the other player votes.
+    // play_sound precedes render_screen in show_story, so catch it first.
+    recv_matching(&mut screen, |v| {
+        v["type"] == "sound" && v["name"] == "story"
+    })
+    .await;
+    let story = recv_matching(&mut screen, |v| {
+        v["type"] == "render"
+            && v["view"]["type"] == "text_display"
+            && v["view"]["title"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("Рассказывает: "))
+    })
+    .await;
+    let title = story["view"]["title"].as_str().unwrap();
+    let (voter_ws, voter_id, storyteller_ws, storyteller_id) = if title.contains("Тест1") {
+        (&mut ws2, p2, &mut ws1, p1)
+    } else {
+        (&mut ws1, p1, &mut ws2, p2)
+    };
+
+    host_action(&mut host, "vote", json!({})).await;
+    recv_matching(voter_ws, |v| {
+        v["type"] == "render" && v["view"]["type"] == "button_grid"
+    })
+    .await;
+    player_action(voter_ws, json!({ "choice": "truth" })).await;
+    recv_matching(voter_ws, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Голос принят!"
+    })
+    .await;
+    // The storyteller's vote must be ignored.
+    player_action(storyteller_ws, json!({ "choice": "truth" })).await;
+
+    host_action(&mut host, "truth", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "sound" && v["name"] == "reveal"
+    })
+    .await;
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, voter_id) == 50
+    })
+    .await;
+    assert_eq!(score_of(&scores, storyteller_id), 0);
+
+    // Manual award from the host remote works in the award phase.
+    host_action(&mut host, &format!("plus:{storyteller_id}"), json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, storyteller_id) == 50
+    })
+    .await;
+
+    // Advance to the second storyteller, then finish the round.
+    host_action(&mut host, "next", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "render" && v["view"]["text"] == "История 2 из 2. Правда или ложь?"
+    })
+    .await;
+    host_action(&mut host, "next", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Раунд окончен"
+    })
+    .await;
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "completed"
+    })
+    .await;
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_word_blitz_flow() {
+    let room = setup_room_with("word_blitz", json!({ "timers": { "turn": 1 } }), 3).await;
+    let (p1, t1) = &room.players[0];
+    let (p2, t2) = &room.players[1];
+    let (p3, t3) = &room.players[2];
+
+    let mut screen = connect_screen(&room.code).await;
+    let mut host = connect_host(&room.code, &room.token).await;
+    let mut ws1 = connect_player(&room.code, p1, t1).await;
+    let _ws2 = connect_player(&room.code, p2, t2).await;
+    let _ws3 = connect_player(&room.code, p3, t3).await;
+
+    post(
+        &format!("/api/sessions/{}/start", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+    // Phones stay idle; the TV shows the alive grid.
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Словесный блиц"
+    })
+    .await;
+    let grid = recv_matching(&mut screen, |v| {
+        v["type"] == "render" && v["view"]["type"] == "player_list"
+    })
+    .await;
+    assert!(
+        grid["view"]["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["is_active"] == true)
+    );
+    recv_matching(&mut screen, |v| v["type"] == "sound" && v["name"] == "tick").await;
+    // With a 1-second turn timer, a timeout sound re-arms the timer.
+    recv_matching(&mut screen, |v| {
+        v["type"] == "sound" && v["name"] == "timeout"
+    })
+    .await;
+
+    host_action(&mut host, &format!("out:{p2}"), json!({})).await;
+    recv_matching(&mut screen, |v| v["type"] == "sound" && v["name"] == "fail").await;
+    // Duplicate elimination is ignored (no second fail sound before win).
+    host_action(&mut host, &format!("out:{p2}"), json!({})).await;
+    host_action(&mut host, &format!("out:{p3}"), json!({})).await;
+
+    // Last standing gets the survivor bonus.
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, p1) == 300
+    })
+    .await;
+    assert_eq!(score_of(&scores, p2), 0);
+    assert_eq!(score_of(&scores, p3), 0);
+    recv_matching(&mut screen, |v| v["type"] == "sound" && v["name"] == "win").await;
+
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "completed"
+    })
+    .await;
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+}
+
 /// Read WS messages until one matches the predicate (with a timeout).
 async fn recv_matching<S>(ws: &mut S, pred: impl Fn(&Value) -> bool) -> Value
 where
@@ -562,16 +727,19 @@ where
 {
     let deadline = tokio::time::sleep(Duration::from_secs(8));
     tokio::pin!(deadline);
+    let mut seen = Vec::new();
     loop {
         tokio::select! {
-            _ = &mut deadline => panic!("timed out waiting for matching WS message"),
+            _ = &mut deadline => panic!("timed out waiting for matching WS message; last seen: {seen:?}"),
             msg = ws.next() => {
                 match msg {
                     Some(Ok(Message::Text(t))) => {
-                        if let Ok(v) = serde_json::from_str::<Value>(&t)
-                            && pred(&v)
-                        {
-                            return v;
+                        if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                            seen.push(v.clone());
+                            if seen.len() > 12 { seen.remove(0); }
+                            if pred(&v) {
+                                return v;
+                            }
                         }
                     }
                     Some(Ok(_)) => continue,

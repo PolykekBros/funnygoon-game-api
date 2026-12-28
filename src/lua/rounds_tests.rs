@@ -49,6 +49,24 @@ fn has_finish(cmds: &[LuaCommand]) -> bool {
     cmds.iter().any(|c| matches!(c, LuaCommand::FinishRound))
 }
 
+fn sounds(cmds: &[LuaCommand]) -> Vec<String> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            LuaCommand::PlaySound { name } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn screen_views(cmds: &[LuaCommand]) -> Vec<Value> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            LuaCommand::RenderScreen(v) => Some(v.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn player_views(cmds: &[LuaCommand], pid: &str) -> Vec<Value> {
     cmds.iter()
         .filter_map(|c| match c {
@@ -334,4 +352,145 @@ fn betting_stake_is_clamped_to_bank() {
         sorted_scores(&e.drain_commands()),
         vec![("p1".into(), 130), ("p2".into(), -100)]
     );
+}
+
+#[test]
+fn truth_or_lie_queue_voting_and_manual_awards() {
+    let e = load("truth_or_lie", &["p1", "p2", "p3"], json!({}));
+    e.on_start().unwrap();
+    let cmds = e.drain_commands();
+    assert!(sounds(&cmds).contains(&"story".to_string()));
+
+    // Find the current storyteller from the screen title.
+    let title = screen_views(&cmds)[0]["title"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let storyteller = ["p1", "p2", "p3"]
+        .into_iter()
+        .find(|pid| {
+            let idx = ["p1", "p2", "p3"].iter().position(|x| x == pid).unwrap();
+            title.contains(&format!("Игрок{}", idx + 1))
+        })
+        .unwrap();
+    let others: Vec<&str> = ["p1", "p2", "p3"]
+        .into_iter()
+        .filter(|p| *p != storyteller)
+        .collect();
+
+    // Storyteller's own vote must be ignored.
+    e.on_host_action("vote", json!({})).unwrap();
+    e.drain_commands();
+    e.on_player_action(storyteller, json!({"choice": "truth"}))
+        .unwrap();
+    assert!(player_views(&e.drain_commands(), storyteller).is_empty());
+
+    // One voter says truth, other says lie.
+    e.on_player_action(others[0], json!({"choice": "truth"}))
+        .unwrap();
+    e.on_player_action(others[1], json!({"choice": "lie"}))
+        .unwrap();
+    e.drain_commands();
+
+    // Host reveals truth -> only the truth voter scores.
+    e.on_host_action("truth", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert_eq!(score_cmds(&cmds), vec![(others[0].to_string(), 50)]);
+    assert!(sounds(&cmds).contains(&"reveal".to_string()));
+
+    // Manual +/- awards work in award phase.
+    e.on_host_action(&format!("plus:{storyteller}"), json!({}))
+        .unwrap();
+    assert_eq!(
+        score_cmds(&e.drain_commands()),
+        vec![(storyteller.to_string(), 50)]
+    );
+    e.on_host_action(&format!("minus:{storyteller}"), json!({}))
+        .unwrap();
+    assert_eq!(
+        score_cmds(&e.drain_commands()),
+        vec![(storyteller.to_string(), -50)]
+    );
+
+    // Advance through the whole queue, then finish.
+    for _ in 0..3 {
+        e.on_host_action("next", json!({})).unwrap();
+        e.drain_commands();
+    }
+    e.on_host_action("finish", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn truth_or_lie_manual_only_without_voting() {
+    let e = load("truth_or_lie", &["p1", "p2"], json!({"voting": false}));
+    e.on_start().unwrap();
+    e.drain_commands();
+    // Voting disabled: "vote" action does nothing.
+    e.on_host_action("vote", json!({})).unwrap();
+    assert!(e.drain_commands().is_empty());
+    // Manual award still works during story.
+    e.on_host_action("plus:p1", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), 50)]);
+}
+
+#[test]
+fn word_blitz_elimination_and_last_standing_bonus() {
+    let e = load("word_blitz", &["p1", "p2", "p3"], json!({}));
+    e.on_start().unwrap();
+    let cmds = e.drain_commands();
+    assert!(sounds(&cmds).contains(&"tick".to_string()));
+    let grid = screen_views(&cmds)[0].clone();
+    assert_eq!(grid["type"], "player_list");
+    assert_eq!(grid["players"].as_array().unwrap().len(), 3);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, LuaCommand::StartTimer { seconds: 10 }))
+    );
+
+    // Eliminate p1: grid updates, timer restarts.
+    e.on_host_action("out:p1", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert!(sounds(&cmds).contains(&"fail".to_string()));
+    let grid = screen_views(&cmds)[0].clone();
+    let p1 = grid["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "p1")
+        .unwrap();
+    assert_eq!(p1["is_active"], false);
+    // Duplicate elimination is ignored.
+    e.on_host_action("out:p1", json!({})).unwrap();
+    assert!(score_cmds(&e.drain_commands()).is_empty());
+
+    // Eliminate p2 -> p3 is last standing and gets the bonus.
+    e.on_host_action("out:p2", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert_eq!(score_cmds(&cmds), vec![("p3".into(), 300)]);
+    assert!(sounds(&cmds).contains(&"win".to_string()));
+
+    e.on_host_action("finish", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn word_blitz_reset_timer_and_timeout() {
+    let e = load("word_blitz", &["p1", "p2"], json!({"timers": {"turn": 7}}));
+    e.on_start().unwrap();
+    e.drain_commands();
+    e.on_host_action("reset", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert!(matches!(
+        cmds.last().unwrap(),
+        LuaCommand::StartTimer { seconds: 7 }
+    ));
+    // Timeout re-arms the timer with a sound, nobody is auto-eliminated.
+    e.on_timer_end().unwrap();
+    let cmds = e.drain_commands();
+    assert!(sounds(&cmds).contains(&"timeout".to_string()));
+    assert!(matches!(
+        cmds.last().unwrap(),
+        LuaCommand::StartTimer { seconds: 7 }
+    ));
 }

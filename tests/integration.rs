@@ -828,6 +828,112 @@ async fn metrics_endpoint_reports_activity() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn reconnect_mid_round_gets_snapshot_and_keeps_playing() {
+    let room = setup_room_with("ping_pong", json!({}), 1).await;
+    let (pid, ptoken) = &room.players[0];
+
+    let mut screen = connect_screen(&room.code).await;
+    let mut host = connect_host(&room.code, &room.token).await;
+    let mut ws = connect_player(&room.code, pid, ptoken).await;
+    post(
+        &format!("/api/sessions/{}/start", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+    recv_matching(&mut ws, |v| {
+        v["type"] == "render" && v["view"]["type"] == "button_grid"
+    })
+    .await;
+    player_action(&mut ws, json!({ "action": "ping" })).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, pid) == 10
+    })
+    .await;
+
+    // Simulate a phone screen-lock: drop the socket, reconnect with the same
+    // credentials, and expect a state snapshot with the preserved score.
+    ws.close(None).await.unwrap();
+    let mut ws2 = connect_player(&room.code, pid, ptoken).await;
+    let state = recv_matching(&mut ws2, |v| v["type"] == "state").await;
+    assert_eq!(state["view"]["status"], "running");
+    assert_eq!(state["view"]["module"], "ping_pong");
+    assert_eq!(state["view"]["scores"][0]["score"], 10);
+
+    // The reconnected socket keeps playing and scoring.
+    player_action(&mut ws2, json!({ "action": "ping" })).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, pid) == 20
+    })
+    .await;
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "completed"
+    })
+    .await;
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn many_concurrent_rooms_load_smoke() {
+    // 15 rooms × 2 players, all running ping_pong concurrently. Each room's
+    // sockets must stay isolated: pings only score in their own room.
+    const ROOMS: usize = 15;
+    let mut rooms = Vec::new();
+    for _ in 0..ROOMS {
+        rooms.push(setup_room_with("ping_pong", json!({}), 2).await);
+    }
+    let mut screens = Vec::new();
+    let mut players = Vec::new();
+    for room in &rooms {
+        screens.push(connect_screen(&room.code).await);
+        let (pid, ptoken) = &room.players[0];
+        players.push(connect_player(&room.code, pid, ptoken).await);
+        post(
+            &format!("/api/sessions/{}/start", room.code),
+            json!({}),
+            Some(&room.token),
+        )
+        .await;
+    }
+    for ws in &mut players {
+        recv_matching(ws, |v| {
+            v["type"] == "render" && v["view"]["type"] == "button_grid"
+        })
+        .await;
+    }
+    // Every first player pings 3 times.
+    for ws in &mut players {
+        for _ in 0..3 {
+            player_action(ws, json!({ "action": "ping" })).await;
+        }
+    }
+    // Each room's screen sees exactly its own player's 30 points.
+    for (room, screen) in rooms.iter().zip(screens.iter_mut()) {
+        let (pid, _) = &room.players[0];
+        let scores =
+            recv_matching(screen, |v| v["type"] == "scores" && score_of(v, pid) == 30).await;
+        let (pid2, _) = &room.players[1];
+        assert_eq!(score_of(&scores, pid2), 0);
+    }
+    for room in &rooms {
+        post(
+            &format!("/api/sessions/{}/finish", room.code),
+            json!({}),
+            Some(&room.token),
+        )
+        .await;
+    }
+}
+
 /// Read WS messages until one matches the predicate (with a timeout).
 async fn recv_matching<S>(ws: &mut S, pred: impl Fn(&Value) -> bool) -> Value
 where

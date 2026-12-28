@@ -39,8 +39,8 @@ pub enum LuaCommand {
 impl RoundEngine {
     /// Load a round script from `games/<module>/round.lua`.
     ///
-    /// `players` is the current roster `[{id, name, emoji}]` exposed to Lua as a
-    /// global `players` table; `config` is the round's config table.
+    /// `players` is the current roster `[{id, name, emoji, score}]` exposed to
+    /// Lua as a global `players` table; `config` is the round's config table.
     pub fn load(
         module_dir: &Path,
         players: &[serde_json::Value],

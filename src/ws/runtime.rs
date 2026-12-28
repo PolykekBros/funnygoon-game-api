@@ -154,7 +154,7 @@ impl RoomRuntime {
         let roster: Vec<serde_json::Value> = self
             .players
             .values()
-            .map(|p| serde_json::json!({"id": p.player_id.to_string(), "name": p.name, "emoji": p.emoji}))
+            .map(|p| serde_json::json!({"id": p.player_id.to_string(), "name": p.name, "emoji": p.emoji, "score": p.score}))
             .collect();
         let dir = self.games_dir.join(&step.module);
         match RoundEngine::load(&dir, &roster, &step.config) {

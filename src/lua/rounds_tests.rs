@@ -10,14 +10,30 @@ fn games_dir() -> PathBuf {
 }
 
 fn roster(ids: &[&str]) -> Vec<Value> {
-    ids.iter()
+    roster_with_scores(&ids.iter().map(|id| (*id, 0)).collect::<Vec<_>>())
+}
+
+fn roster_with_scores(players: &[(&str, i32)]) -> Vec<Value> {
+    players
+        .iter()
         .enumerate()
-        .map(|(i, id)| json!({"id": id, "name": format!("Игрок{}", i + 1), "emoji": "🙂"}))
+        .map(|(i, (id, score))| {
+            json!({"id": id, "name": format!("Игрок{}", i + 1), "emoji": "🙂", "score": score})
+        })
         .collect()
 }
 
 fn load(module: &str, ids: &[&str], config: Value) -> RoundEngine {
     RoundEngine::load(&games_dir().join(module), &roster(ids), &config).unwrap()
+}
+
+fn load_with_scores(module: &str, players: &[(&str, i32)], config: Value) -> RoundEngine {
+    RoundEngine::load(
+        &games_dir().join(module),
+        &roster_with_scores(players),
+        &config,
+    )
+    .unwrap()
 }
 
 fn score_cmds(cmds: &[LuaCommand]) -> Vec<(String, i32)> {
@@ -168,7 +184,7 @@ fn guess_the_answer_unique_questions_and_awards() {
             LuaCommand::RenderScreen(v) => Some(v),
             _ => None,
         })
-        .last()
+        .next_back()
         .unwrap();
     assert_eq!(card["title"], "Игрок1");
     assert_eq!(card["text"], prompts[0]);
@@ -204,4 +220,118 @@ fn guess_the_answer_no_answers_finishes() {
     e.drain_commands();
     e.on_timer_end().unwrap();
     assert!(has_finish(&e.drain_commands()));
+}
+
+/// Drive betting to the stake phase with the given choices.
+fn betting_at_stake(e: &RoundEngine, choices: &[(&str, &str)]) {
+    e.on_start().unwrap();
+    e.drain_commands();
+    for (pid, side) in choices {
+        e.on_player_action(pid, json!({"choice": side})).unwrap();
+        e.drain_commands();
+    }
+    e.on_host_action("stake", json!({})).unwrap();
+    e.drain_commands();
+}
+
+fn sorted_scores(cmds: &[LuaCommand]) -> Vec<(String, i32)> {
+    let mut s = score_cmds(cmds);
+    s.sort();
+    s
+}
+
+#[test]
+fn betting_closest_guess_wins_bank() {
+    let e = load_with_scores(
+        "betting",
+        &[("p1", 500), ("p2", 500), ("p3", 500)],
+        json!({}),
+    );
+    betting_at_stake(&e, &[("p1", "a"), ("p2", "a"), ("p3", "b")]);
+
+    // p1: stake 100 guess 10; p2: stake 100 guess 12; p3 (wrong side): stake 100 guess 10.
+    e.on_player_action("p1", json!({"stake": 100, "guess": 10}))
+        .unwrap();
+    e.on_player_action("p2", json!({"stake": 100, "guess": 12}))
+        .unwrap();
+    e.on_player_action("p3", json!({"stake": 100, "guess": 10}))
+        .unwrap();
+    e.drain_commands();
+
+    // Actual = 10, side a -> p1 wins the whole bank of 300; p2, p3 lose stakes.
+    e.on_host_action("resolve", json!({"number": 10, "side": "a"}))
+        .unwrap();
+    assert_eq!(
+        sorted_scores(&e.drain_commands()),
+        vec![("p1".into(), 300), ("p2".into(), -100), ("p3".into(), -100)]
+    );
+    e.on_host_action("finish", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn betting_tie_splits_bank() {
+    let e = load_with_scores(
+        "betting",
+        &[("p1", 500), ("p2", 500), ("p3", 500)],
+        json!({}),
+    );
+    betting_at_stake(&e, &[("p1", "a"), ("p2", "a"), ("p3", "b")]);
+    e.on_player_action("p1", json!({"stake": 100, "guess": 9}))
+        .unwrap();
+    e.on_player_action("p2", json!({"stake": 100, "guess": 11}))
+        .unwrap();
+    e.on_player_action("p3", json!({"stake": 100, "guess": 10}))
+        .unwrap();
+    e.drain_commands();
+
+    // Actual = 10: p1 and p2 equidistant -> split 300 bank (150 each); p3 loses.
+    e.on_host_action("resolve", json!({"number": 10, "side": "a"}))
+        .unwrap();
+    assert_eq!(
+        sorted_scores(&e.drain_commands()),
+        vec![("p1".into(), 150), ("p2".into(), 150), ("p3".into(), -100)]
+    );
+}
+
+#[test]
+fn betting_no_correct_side_burns_bank() {
+    let e = load_with_scores("betting", &[("p1", 500), ("p2", 500)], json!({}));
+    betting_at_stake(&e, &[("p1", "b"), ("p2", "b")]);
+    e.on_player_action("p1", json!({"stake": 50, "guess": 5}))
+        .unwrap();
+    e.on_player_action("p2", json!({"stake": 70, "guess": 7}))
+        .unwrap();
+    e.drain_commands();
+    e.on_host_action("resolve", json!({"number": 5, "side": "a"}))
+        .unwrap();
+    assert_eq!(
+        sorted_scores(&e.drain_commands()),
+        vec![("p1".into(), -50), ("p2".into(), -70)]
+    );
+}
+
+#[test]
+fn betting_stake_is_clamped_to_bank() {
+    let e = load_with_scores("betting", &[("p1", 30), ("p2", 500)], json!({}));
+    betting_at_stake(&e, &[("p1", "a"), ("p2", "b")]);
+    // p1 tries to stake 1000 with only 30 points -> clamped to 30.
+    e.on_player_action("p1", json!({"stake": 1000, "guess": 10}))
+        .unwrap();
+    let cmds = e.drain_commands();
+    let confirm = player_views(&cmds, "p1").last().unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(confirm.contains("Ставка: 30"), "got: {confirm}");
+    e.on_player_action("p2", json!({"stake": 100, "guess": 12}))
+        .unwrap();
+    e.drain_commands();
+    // Actual 10, side a: p1 wins bank 130; p2 loses 100.
+    e.on_host_action("resolve", json!({"number": 10, "side": "a"}))
+        .unwrap();
+    assert_eq!(
+        sorted_scores(&e.drain_commands()),
+        vec![("p1".into(), 130), ("p2".into(), -100)]
+    );
 }

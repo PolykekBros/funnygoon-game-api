@@ -45,13 +45,17 @@ server, with client-facing contracts noted.
       global in Lua).
 - [x] Unit tests driving the real scripts + end-to-end WS tests per round.
 
-## Stage 4 — Modules 3, 5 + polish + deploy 🔜 (next)
+## Stage 4 — Modules 3, 5 + polish + deploy ✅ (done)
 
-- [ ] `truth_or_lie.lua` (storyteller queue + host scoring remote).
-- [ ] `word_blitz.lua` (elimination timer; host "out" buttons; last-player bonus).
-- [ ] Sound triggers from Lua (`play_sound("tick")`) in the protocol.
-- [ ] Serve compiled Flutter Web static files from the Rust binary (single container).
-- [ ] Container image (Podman/OCI) + deployment docs.
+- [x] `truth_or_lie.lua` — shuffled storyteller queue on TV, optional
+      truth/lie voting on phones, host scoring remote (`plus:`/`minus:`).
+- [x] `word_blitz.lua` — elimination timer; host "out" buttons; last-player
+      survivor bonus; phones idle.
+- [x] Sound triggers from Lua (`play_sound("tick")`) → `sound` WS message.
+- [x] Serve compiled Flutter Web static files from the Rust binary
+      (`WEB_DIR`, SPA fallback; single container).
+- [x] Container image (Podman/OCI, multi-stage `Containerfile`) +
+      `compose.prod.yaml` + `docs/deploy.md`.
 - [ ] Reconnect stability under mobile screen-lock; load test many rooms.
 
 ## Cross-cutting / later

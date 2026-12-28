@@ -9,6 +9,7 @@ Backend server for the FunnyGoon Jackbox-style party-game framework.
 | [protocol.md](protocol.md)        | WebSocket messages + SDUI primitives + Lua hooks|
 | [database.md](database.md)        | PostgreSQL schema + ER diagram                  |
 | [roadmap.md](roadmap.md)          | Staged development plan                         |
+| [deploy.md](deploy.md)            | Container image + production deployment (Podman)|
 
 See also the repository [AGENTS.md](../AGENTS.md) for contributor/agent guidance.
 

@@ -43,6 +43,7 @@ Tagged by `type`:
 { "type": "scores", "scores": [ { "player_id": "…", "name": "Аня", "emoji": "🦊", "score": 300, "is_active": true } ] }
 { "type": "round",  "event": "started", "module": "funniest_answer", "index": 1, "total": 3 }
 { "type": "timer",  "seconds": 30 }
+{ "type": "sound",  "name": "tick" }
 { "type": "error",  "message": "…" }
 { "type": "pong" }
 ```
@@ -59,7 +60,7 @@ only receives messages addressed to it:
 | `render` (screen)  | `role=screen` connections                       |
 | `render` (host)    | `role=host` connections                         |
 | `render` (player)  | one player, or all players for `render_player("*", …)` |
-| `scores`, `round`, `timer`, `error` | everyone in the room           |
+| `scores`, `round`, `timer`, `sound`, `error` | everyone in the room           |
 
 `round.event` values: `started` (a round began; `module`, `index`, `total`
 set), `completed` (playlist exhausted — leaderboard shown, host then calls
@@ -94,6 +95,9 @@ The round calls back into the core:
 - `render_screen(view)`, `render_host(view)`, `render_player(id, view)`
 - `add_score(player_id, points)`
 - `start_timer(seconds)`
+- `play_sound(name)` — broadcasts `{ "type": "sound", "name": … }` to the room;
+  clients map names to bundled audio assets (e.g. `tick`, `fail`, `win`,
+  `reveal`, `story`, `timeout`).
 - `finish_round()`
 
 The engine also injects three globals before `on_start`: `players` (roster:
@@ -102,20 +106,22 @@ game playlist), and `questions` (contents of `games/<module>/questions.json`,
 or `[]` when absent). Lua scripts run sandboxed — `os`, `io`, `package`,
 `debug`, `dofile`, `loadfile` are removed.
 
-## Shipped rounds (Stage 3)
+## Shipped rounds
 
 | Module             | Player payloads                          | Host actions                                    |
 |--------------------|------------------------------------------|-------------------------------------------------|
 | `funniest_answer`  | `{text}` (input), `{choice: owner_id}` (vote) | `show`, `next`, `vote`, `end_vote`, `finish` |
 | `guess_the_answer` | `{text}`                                 | `show`, `reveal`, `award:<player_id>`, `next`, `finish` |
 | `betting`          | `{choice: "a"\|"b"}`, `{stake, guess}`   | `stake`, `resolve` (`{number, side}`), `finish` |
+| `truth_or_lie`     | `{choice: "truth"\|"lie"}` (storyteller excluded) | `vote`, `truth`, `lie`, `plus:<pid>`, `minus:<pid>`, `next`, `finish` |
+| `word_blitz`       | — (phones idle)                          | `out:<player_id>`, `reset`, `finish`            |
 
 All rounds also accept `ping_pong`-style flow: rounds end via `finish_round()`
 and the runtime advances the playlist automatically.
 
-> **Status:** Stage 2 is implemented. Starting a session spawns a room runtime
-> actor that owns the Lua engine, sequences the playlist, drains the command
-> queue into audience-targeted broadcasts, and drives timers. See
+> **Status:** Stages 1–4 are implemented. Starting a session spawns a room
+> runtime actor that owns the Lua engine, sequences the playlist, drains the
+> command queue into audience-targeted broadcasts, and drives timers. See
 > `games/ping_pong/round.lua` for a minimal working round.
 
 ## Reconnect

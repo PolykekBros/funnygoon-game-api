@@ -47,16 +47,20 @@ src/        Rust server (api/, ws/, lua/, models, state, auth, error)
 migrations/ PostgreSQL migrations
 games/      Lua round modules (<module>/round.lua + config.json)
 docs/       Architecture, API, protocol, database, roadmap
-compose.yaml Podman compose for PostgreSQL
+compose.yaml Podman compose for PostgreSQL (dev)
+Containerfile / compose.prod.yaml  Container image + full prod stack
+web/        Compiled Flutter Web client (served when WEB_DIR is set)
 ```
 
 ## Status
 
-Stages 1–3 are done: REST + rooms + lobby, the Lua engine wired into a live
-room runtime (SDUI render loop, timers, round sequencing, reconnect), and three
-playable rounds — `funniest_answer`, `guess_the_answer`, `betting` — with
-question packs and full test coverage. Stage 4 (`truth_or_lie`, `word_blitz`,
-sounds, deploy) is next — see [docs/roadmap.md](docs/roadmap.md).
+Stages 1–4 are done: REST + rooms + lobby, the Lua engine wired into a live
+room runtime (SDUI render loop, timers, round sequencing, reconnect), all five
+playable rounds — `funniest_answer`, `guess_the_answer`, `betting`,
+`truth_or_lie`, `word_blitz` — with question packs, sound triggers, and full
+test coverage, plus Flutter Web static hosting and a Podman container image
+([docs/deploy.md](docs/deploy.md)). See [docs/roadmap.md](docs/roadmap.md) for
+what's next.
 
 ## License
 

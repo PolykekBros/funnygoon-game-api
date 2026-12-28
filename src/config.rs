@@ -1,0 +1,26 @@
+use std::env;
+
+/// Runtime configuration loaded from environment variables (see `.env.example`).
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub database_url: String,
+    pub bind_addr: String,
+    pub games_dir: String,
+    /// Optional bootstrap host token. If set, a host with this token is ensured on startup.
+    pub bootstrap_host_token: Option<String>,
+}
+
+impl Config {
+    pub fn from_env() -> anyhow::Result<Self> {
+        Ok(Self {
+            database_url: env::var("DATABASE_URL").unwrap_or_else(|_| {
+                "postgres://funnygoon:funnygoon@localhost:5432/funnygoon".into()
+            }),
+            bind_addr: env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
+            games_dir: env::var("GAMES_DIR").unwrap_or_else(|_| "games".into()),
+            bootstrap_host_token: env::var("BOOTSTRAP_HOST_TOKEN")
+                .ok()
+                .filter(|s| !s.is_empty()),
+        })
+    }
+}

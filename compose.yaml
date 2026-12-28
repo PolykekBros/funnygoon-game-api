@@ -1,0 +1,23 @@
+# Podman compose file for local development.
+# Start:  podman compose -f compose.yaml up -d
+# Stop:   podman compose -f compose.yaml down
+services:
+  db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: funnygoon-db
+    environment:
+      POSTGRES_USER: funnygoon
+      POSTGRES_PASSWORD: funnygoon
+      POSTGRES_DB: funnygoon
+    ports:
+      - "5432:5432"
+    volumes:
+      - funnygoon-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U funnygoon"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  funnygoon-pgdata:

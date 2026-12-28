@@ -11,6 +11,8 @@ pub struct Config {
     pub web_dir: Option<String>,
     /// Optional bootstrap host token. If set, a host with this token is ensured on startup.
     pub bootstrap_host_token: Option<String>,
+    /// Maximum players per room (join is rejected with 409 when full).
+    pub max_players: usize,
 }
 
 impl Config {
@@ -25,6 +27,10 @@ impl Config {
             bootstrap_host_token: env::var("BOOTSTRAP_HOST_TOKEN")
                 .ok()
                 .filter(|s| !s.is_empty()),
+            max_players: env::var("MAX_PLAYERS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(12),
         })
     }
 }

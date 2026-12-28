@@ -720,6 +720,42 @@ async fn websocket_word_blitz_flow() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn room_capacity_is_enforced() {
+    // Default MAX_PLAYERS is 12; the 13th join must be rejected with 409.
+    let room = setup_room_with("ping_pong", json!({}), 12).await;
+    let resp = client()
+        .post(format!("{}/api/sessions/{}/join", base(), room.code))
+        .json(&json!({ "name": "Лишний", "emoji": "🚫" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["message"], "room is full");
+
+    // A kick frees a slot and joining works again.
+    let (pid, _) = &room.players[0];
+    let resp = client()
+        .delete(format!(
+            "{}/api/sessions/{}/players/{pid}",
+            base(),
+            room.code
+        ))
+        .bearer_auth(&room.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    post(
+        &format!("/api/sessions/{}/join", room.code),
+        json!({ "name": "Новый", "emoji": "✅" }),
+        None,
+    )
+    .await;
+}
+
 /// Read WS messages until one matches the predicate (with a timeout).
 async fn recv_matching<S>(ws: &mut S, pred: impl Fn(&Value) -> bool) -> Value
 where

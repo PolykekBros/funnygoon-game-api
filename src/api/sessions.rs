@@ -102,6 +102,13 @@ pub async fn join_session(
         return Err(ApiError::Conflict("session is not joinable".into()));
     }
 
+    // Capacity check against the live room (authoritative player roster).
+    if let Some(room) = state.rooms.read().await.get(&code)
+        && room.players.len() >= state.config.max_players
+    {
+        return Err(ApiError::Conflict("room is full".into()));
+    }
+
     let token = generate_token();
     let player = sqlx::query_as::<_, Player>(
         r#"INSERT INTO players (session_id, name, emoji, reconnect_token_hash)

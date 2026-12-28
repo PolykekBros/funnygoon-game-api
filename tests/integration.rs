@@ -64,26 +64,49 @@ async fn new_host(name: &str) -> String {
 
 /// Open a room with a single-round ping_pong game and one joined player.
 async fn setup_room() -> (String, String, String, String) {
+    let room = setup_room_with("ping_pong", json!({}), 1).await;
+    let (pid, ptoken) = room.players.into_iter().next().unwrap();
+    (room.token, room.code, pid, ptoken)
+}
+
+struct Room {
+    token: String,
+    code: String,
+    /// (player_id, reconnect_token) per joined player.
+    players: Vec<(String, String)>,
+}
+
+/// Open a room with a custom single-round game and `n` joined players.
+async fn setup_room_with(module: &str, config: Value, n: usize) -> Room {
     let token = new_host("integration").await;
     let slug = format!("it-{}", uuid::Uuid::new_v4());
     let game = post(
         "/api/games",
-        json!({ "slug": slug, "title": "IT", "rounds": [{ "module": "ping_pong" }] }),
+        json!({ "slug": slug, "title": "IT", "rounds": [{ "module": module, "config": config }] }),
         Some(&token),
     )
     .await;
     let gid = game["id"].as_str().unwrap();
     let session = post("/api/sessions", json!({ "game_id": gid }), Some(&token)).await;
     let code = session["room_code"].as_str().unwrap().to_string();
-    let player = post(
-        &format!("/api/sessions/{code}/join"),
-        json!({ "name": "Тест", "emoji": "🤖" }),
-        None,
-    )
-    .await;
-    let pid = player["player"]["id"].as_str().unwrap().to_string();
-    let ptoken = player["reconnect_token"].as_str().unwrap().to_string();
-    (token, code, pid, ptoken)
+    let mut players = Vec::new();
+    for i in 0..n {
+        let player = post(
+            &format!("/api/sessions/{code}/join"),
+            json!({ "name": format!("Тест{}", i + 1), "emoji": "🤖" }),
+            None,
+        )
+        .await;
+        players.push((
+            player["player"]["id"].as_str().unwrap().to_string(),
+            player["reconnect_token"].as_str().unwrap().to_string(),
+        ));
+    }
+    Room {
+        token,
+        code,
+        players,
+    }
 }
 
 #[tokio::test]
@@ -268,6 +291,268 @@ async fn websocket_rejects_bad_host_token() {
     let url = format!("{}/ws/{code}?role=host&token=invalid", ws_base());
     let result = tokio_tungstenite::connect_async(&url).await;
     assert!(result.is_err(), "bad host token should be rejected");
+}
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn connect_player(code: &str, pid: &str, ptoken: &str) -> Ws {
+    let url = format!(
+        "{}/ws/{code}?role=player&player_id={pid}&token={ptoken}",
+        ws_base()
+    );
+    tokio_tungstenite::connect_async(&url).await.unwrap().0
+}
+
+async fn connect_host(code: &str, token: &str) -> Ws {
+    let url = format!("{}/ws/{code}?role=host&token={token}", ws_base());
+    tokio_tungstenite::connect_async(&url).await.unwrap().0
+}
+
+async fn connect_screen(code: &str) -> Ws {
+    let url = format!("{}/ws/{code}?role=screen", ws_base());
+    tokio_tungstenite::connect_async(&url).await.unwrap().0
+}
+
+async fn send_json(ws: &mut Ws, v: Value) {
+    ws.send(Message::Text(v.to_string().into())).await.unwrap();
+}
+
+async fn player_action(ws: &mut Ws, payload: Value) {
+    send_json(ws, json!({ "type": "player_action", "payload": payload })).await;
+}
+
+async fn host_action(ws: &mut Ws, action: &str, payload: Value) {
+    send_json(
+        ws,
+        json!({ "type": "host_action", "action": action, "payload": payload }),
+    )
+    .await;
+}
+
+fn score_of(scores: &Value, pid: &str) -> i64 {
+    scores["scores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["player_id"] == pid)
+        .unwrap()["score"]
+        .as_i64()
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_funniest_answer_flow() {
+    let room = setup_room_with(
+        "funniest_answer",
+        json!({ "question": "Тестовый вопрос?" }),
+        2,
+    )
+    .await;
+    let (p1, t1) = &room.players[0];
+    let (p2, t2) = &room.players[1];
+
+    let mut screen = connect_screen(&room.code).await;
+    let mut host = connect_host(&room.code, &room.token).await;
+    let mut ws1 = connect_player(&room.code, p1, t1).await;
+    let mut ws2 = connect_player(&room.code, p2, t2).await;
+
+    post(
+        &format!("/api/sessions/{}/start", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+    let render = recv_matching(&mut screen, |v| {
+        v["type"] == "render" && v["target"] == "screen"
+    })
+    .await;
+    assert_eq!(render["view"]["text"], "Тестовый вопрос?");
+
+    player_action(&mut ws1, json!({ "text": "шутка1" })).await;
+    player_action(&mut ws2, json!({ "text": "шутка2" })).await;
+    recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ответ принят!"
+    })
+    .await;
+
+    host_action(&mut host, "show", json!({})).await;
+    host_action(&mut host, "next", json!({})).await;
+    host_action(&mut host, "next", json!({})).await;
+    host_action(&mut host, "vote", json!({})).await;
+
+    // p1 must not see their own answer among voting options.
+    let vote_view = recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["type"] == "button_grid"
+    })
+    .await;
+    let buttons = vote_view["view"]["buttons"].as_array().unwrap();
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0]["id"].as_str().unwrap(), p2);
+
+    player_action(&mut ws1, json!({ "choice": p2 })).await;
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Голос принят!"
+    })
+    .await;
+    host_action(&mut host, "end_vote", json!({})).await;
+
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, p2) == 100
+    })
+    .await;
+    assert_eq!(score_of(&scores, p1), 0);
+
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "completed"
+    })
+    .await;
+    let finished = post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+    assert_eq!(finished["status"], "finished");
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_guess_the_answer_flow() {
+    let room = setup_room_with("guess_the_answer", json!({}), 2).await;
+    let (p1, t1) = &room.players[0];
+    let (p2, t2) = &room.players[1];
+
+    let mut screen = connect_screen(&room.code).await;
+    let mut host = connect_host(&room.code, &room.token).await;
+    let mut ws1 = connect_player(&room.code, p1, t1).await;
+    let mut ws2 = connect_player(&room.code, p2, t2).await;
+
+    post(
+        &format!("/api/sessions/{}/start", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+
+    // Each player receives a text_input with a unique prompt.
+    let in1 = recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["type"] == "text_input"
+    })
+    .await;
+    let in2 = recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["type"] == "text_input"
+    })
+    .await;
+    assert_ne!(in1["view"]["prompt"], in2["view"]["prompt"]);
+
+    player_action(&mut ws1, json!({ "text": "ответ1" })).await;
+    player_action(&mut ws2, json!({ "text": "ответ2" })).await;
+    recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ответ принят!"
+    })
+    .await;
+
+    host_action(&mut host, "show", json!({})).await;
+    host_action(&mut host, "reveal", json!({})).await;
+    let revealed = recv_matching(&mut screen, |v| {
+        v["type"] == "render" && v["view"]["text"] == "ответ1"
+    })
+    .await;
+    assert!(
+        revealed["view"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("ответил")
+    );
+
+    // Award p2 for guessing p1's answer.
+    host_action(&mut host, &format!("award:{p2}"), json!({})).await;
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, p2) == 100
+    })
+    .await;
+    assert_eq!(score_of(&scores, p1), 0);
+
+    host_action(&mut host, "next", json!({})).await;
+    host_action(&mut host, "next", json!({})).await;
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "completed"
+    })
+    .await;
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_betting_flow() {
+    let room = setup_room_with("betting", json!({}), 2).await;
+    let (p1, t1) = &room.players[0];
+    let (p2, t2) = &room.players[1];
+
+    let mut screen = connect_screen(&room.code).await;
+    let mut host = connect_host(&room.code, &room.token).await;
+    let mut ws1 = connect_player(&room.code, p1, t1).await;
+    let mut ws2 = connect_player(&room.code, p2, t2).await;
+
+    post(
+        &format!("/api/sessions/{}/start", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["type"] == "button_grid"
+    })
+    .await;
+
+    player_action(&mut ws1, json!({ "choice": "a" })).await;
+    player_action(&mut ws2, json!({ "choice": "b" })).await;
+    recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Выбор принят!"
+    })
+    .await;
+
+    host_action(&mut host, "stake", json!({})).await;
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["type"] == "betting_control"
+    })
+    .await;
+
+    player_action(&mut ws1, json!({ "stake": 10, "guess": 10 })).await;
+    player_action(&mut ws2, json!({ "stake": 10, "guess": 15 })).await;
+    recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ставка принята!"
+    })
+    .await;
+
+    host_action(&mut host, "resolve", json!({ "number": 10, "side": "a" })).await;
+    // p1 wins the 20-point bank; p2 loses their 10 stake.
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, p1) == 20
+    })
+    .await;
+    assert_eq!(score_of(&scores, p2), -10);
+
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "completed"
+    })
+    .await;
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
 }
 
 /// Read WS messages until one matches the predicate (with a timeout).

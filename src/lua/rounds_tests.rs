@@ -129,3 +129,79 @@ fn funniest_answer_no_answers_finishes() {
     e.on_host_action("show", json!({})).unwrap();
     assert!(has_finish(&e.drain_commands()));
 }
+
+#[test]
+fn guess_the_answer_unique_questions_and_awards() {
+    let e = load("guess_the_answer", &["p1", "p2", "p3"], json!({}));
+    e.on_start().unwrap();
+    let cmds = e.drain_commands();
+
+    // Each player gets a unique question (pool has 10, players 3).
+    let prompts: Vec<String> = ["p1", "p2", "p3"]
+        .iter()
+        .map(|pid| {
+            player_views(&cmds, pid).last().unwrap()["prompt"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let mut uniq = prompts.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), 3, "questions must be unique per player");
+
+    // Everyone answers.
+    for pid in ["p1", "p2", "p3"] {
+        e.on_player_action(pid, json!({"text": format!("ответ-{pid}")}))
+            .unwrap();
+        e.drain_commands();
+    }
+
+    // Host starts the show: first card shows player 1's question.
+    e.on_host_action("show", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert!(matches!(&cmds.last().unwrap(), LuaCommand::RenderHost(_)));
+    let card = cmds
+        .iter()
+        .filter_map(|c| match c {
+            LuaCommand::RenderScreen(v) => Some(v),
+            _ => None,
+        })
+        .last()
+        .unwrap();
+    assert_eq!(card["title"], "Игрок1");
+    assert_eq!(card["text"], prompts[0]);
+
+    // Reveal shows the answer.
+    e.on_host_action("reveal", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert!(matches!(&cmds[0], LuaCommand::RenderScreen(v) if v["text"] == "ответ-p1"));
+
+    // Award p2 twice -> only counted once; award p3 once.
+    e.on_host_action("award:p2", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p2".into(), 100)]);
+    e.on_host_action("award:p2", json!({})).unwrap();
+    assert!(score_cmds(&e.drain_commands()).is_empty());
+    e.on_host_action("award:p3", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p3".into(), 100)]);
+
+    // Advance through remaining cards, then finish.
+    e.on_host_action("next", json!({})).unwrap();
+    e.drain_commands();
+    e.on_host_action("next", json!({})).unwrap();
+    e.drain_commands();
+    e.on_host_action("next", json!({})).unwrap();
+    e.drain_commands();
+    e.on_host_action("finish", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn guess_the_answer_no_answers_finishes() {
+    let e = load("guess_the_answer", &["p1"], json!({}));
+    e.on_start().unwrap();
+    e.drain_commands();
+    e.on_timer_end().unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}

@@ -1,0 +1,1 @@
+{"module": "guess_the_answer", "title": "Угадай, что ответил(а)", "description": "Каждый игрок отвечает на уникальный вопрос; остальные угадывают, что он ответил.", "phases": ["input", "guess"], "timers": {"input": 60}, "scoring": {"per_award": 100}}

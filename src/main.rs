@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod error;
 mod lua;
+mod metrics;
 mod models;
 mod ratelimit;
 mod state;

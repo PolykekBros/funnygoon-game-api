@@ -60,6 +60,7 @@ pub async fn create_session(
     .await?;
 
     state.rooms.write().await.insert(code, Room::new());
+    crate::metrics::Metrics::inc(&state.metrics.sessions_created);
 
     Ok(Json(
         json!({ "session": session, "room_code": session.room_code }),
@@ -93,6 +94,7 @@ pub async fn join_session(
     Json(body): Json<JoinSession>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if !state.join_rl.lock().unwrap().check(addr.ip()) {
+        crate::metrics::Metrics::inc(&state.metrics.rate_limited);
         return Err(ApiError::RateLimited);
     }
     if body.name.trim().is_empty() {
@@ -139,6 +141,7 @@ pub async fn join_session(
         );
         room.broadcast(Outgoing::all(room.scores_message()));
     }
+    crate::metrics::Metrics::inc(&state.metrics.players_joined);
 
     Ok(Json(
         json!({ "player": player, "reconnect_token": token, "session_id": session.id }),

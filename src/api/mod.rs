@@ -13,6 +13,7 @@ use serde_json::json;
 pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(health))
+        .route("/metrics", get(metrics))
         // Hosts
         .route("/api/hosts", post(hosts::create_host))
         .route("/api/hosts/me", get(hosts::me))
@@ -70,4 +71,20 @@ pub fn router(state: AppState) -> Router {
 
 async fn health() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok", "service": "funnygoon-game-api" }))
+}
+
+/// GET /metrics — Prometheus text exposition (counters + live-room gauges).
+async fn metrics(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::response::Response {
+    let rooms = state.rooms.read().await;
+    let players: usize = rooms.values().map(|r| r.players.len()).sum();
+    let body = state.metrics.render(rooms.len(), players);
+    axum::response::IntoResponse::into_response((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4",
+        )],
+        body,
+    ))
 }

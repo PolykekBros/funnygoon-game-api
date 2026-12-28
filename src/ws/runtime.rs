@@ -141,6 +141,7 @@ impl RoomRuntime {
         let Some(step) = self.playlist.get(self.round_index).cloned() else {
             // No (more) rounds: show leaderboard and wait for the host to finish.
             self.engine = None;
+            crate::metrics::Metrics::inc(&self.state.metrics.rounds_completed);
             self.broadcast(Outgoing::all(ServerMessage::Round {
                 event: "completed".into(),
                 module: None,
@@ -160,6 +161,7 @@ impl RoomRuntime {
         match RoundEngine::load(&dir, &roster, &step.config) {
             Ok(engine) => {
                 self.engine = Some(engine);
+                crate::metrics::Metrics::inc(&self.state.metrics.rounds_started);
                 self.broadcast(Outgoing::all(ServerMessage::Round {
                     event: "started".into(),
                     module: Some(step.module.clone()),

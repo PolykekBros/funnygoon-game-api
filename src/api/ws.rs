@@ -85,6 +85,12 @@ async fn handle_socket(
     let rate = state.config.ws_rate_per_sec;
     let mut throttle = crate::ratelimit::RateLimiter::<()>::new(rate * 2, rate as f64);
 
+    state
+        .metrics
+        .ws_connections
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _guard = WsConnGuard(state.metrics.clone());
+
     loop {
         tokio::select! {
             msg = rx.recv() => {
@@ -106,7 +112,9 @@ async fn handle_socket(
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        crate::metrics::Metrics::inc(&state.metrics.ws_messages_in);
                         if !throttle.check(()) {
+                            crate::metrics::Metrics::inc(&state.metrics.rate_limited);
                             let err = ServerMessage::Error {
                                 message: "rate limited: slow down".into(),
                             };
@@ -172,5 +180,16 @@ async fn send_cmd(state: &AppState, code: &str, cmd: RoomCommand) {
     let rooms = state.rooms.read().await;
     if let Some(room) = rooms.get(code) {
         let _ = room.send_cmd(cmd).await;
+    }
+}
+
+/// Decrements the live-connection gauge when the socket loop exits.
+struct WsConnGuard(std::sync::Arc<crate::metrics::Metrics>);
+
+impl Drop for WsConnGuard {
+    fn drop(&mut self) {
+        self.0
+            .ws_connections
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }

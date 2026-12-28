@@ -781,6 +781,53 @@ async fn websocket_message_throttle() {
     recv_matching(&mut ws, |v| v["type"] == "pong").await;
 }
 
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn metrics_endpoint_reports_activity() {
+    let before = client()
+        .get(format!("{}/metrics", base()))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let counter = |text: &str, name: &str| -> u64 {
+        text.lines()
+            .find(|l| l.starts_with(&format!("{name} ")))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+
+    let room = setup_room_with("ping_pong", json!({}), 1).await;
+    let after = client()
+        .get(format!("{}/metrics", base()))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        counter(&after, "funnygoon_sessions_created_total")
+            > counter(&before, "funnygoon_sessions_created_total")
+    );
+    assert!(
+        counter(&after, "funnygoon_players_joined_total")
+            > counter(&before, "funnygoon_players_joined_total")
+    );
+    assert!(counter(&after, "funnygoon_rooms") >= 1);
+    assert!(after.contains("# TYPE funnygoon_ws_connections gauge"));
+
+    post(
+        &format!("/api/sessions/{}/finish", room.code),
+        json!({}),
+        Some(&room.token),
+    )
+    .await;
+}
+
 /// Read WS messages until one matches the predicate (with a timeout).
 async fn recv_matching<S>(ws: &mut S, pred: impl Fn(&Value) -> bool) -> Value
 where

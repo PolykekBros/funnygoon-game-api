@@ -19,6 +19,8 @@ pub struct AppState {
     pub host_rl: Arc<Mutex<RateLimiter<IpAddr>>>,
     /// Per-IP limiter for room joins (burst 60, 2/s sustained).
     pub join_rl: Arc<Mutex<RateLimiter<IpAddr>>>,
+    /// Prometheus-style counters/gauges exposed at /metrics.
+    pub metrics: Arc<crate::metrics::Metrics>,
 }
 
 impl AppState {
@@ -36,6 +38,7 @@ impl AppState {
             rooms: Arc::new(RwLock::new(HashMap::new())),
             host_rl: Arc::new(Mutex::new(RateLimiter::new(60, 1.0))),
             join_rl: Arc::new(Mutex::new(RateLimiter::new(60, 2.0))),
+            metrics: Arc::new(crate::metrics::Metrics::default()),
         })
     }
 }

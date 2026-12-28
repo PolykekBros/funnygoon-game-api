@@ -21,6 +21,7 @@ pub async fn create_host(
     Json(body): Json<CreateHost>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if !state.host_rl.lock().unwrap().check(addr.ip()) {
+        crate::metrics::Metrics::inc(&state.metrics.rate_limited);
         return Err(ApiError::RateLimited);
     }
     if body.display_name.trim().is_empty() {

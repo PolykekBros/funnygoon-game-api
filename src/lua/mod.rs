@@ -1,4 +1,7 @@
 use mlua::{Lua, Result as LuaResult, Table, Value};
+
+#[cfg(test)]
+mod rounds_tests;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 

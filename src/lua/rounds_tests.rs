@@ -1,0 +1,131 @@
+//! Unit tests for the shipped Lua round modules in `games/`.
+//! They run the real scripts through `RoundEngine` — no server or DB needed.
+
+use super::{LuaCommand, RoundEngine};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+fn games_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("games")
+}
+
+fn roster(ids: &[&str]) -> Vec<Value> {
+    ids.iter()
+        .enumerate()
+        .map(|(i, id)| json!({"id": id, "name": format!("Игрок{}", i + 1), "emoji": "🙂"}))
+        .collect()
+}
+
+fn load(module: &str, ids: &[&str], config: Value) -> RoundEngine {
+    RoundEngine::load(&games_dir().join(module), &roster(ids), &config).unwrap()
+}
+
+fn score_cmds(cmds: &[LuaCommand]) -> Vec<(String, i32)> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            LuaCommand::AddScore { player_id, points } => Some((player_id.clone(), *points)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_finish(cmds: &[LuaCommand]) -> bool {
+    cmds.iter().any(|c| matches!(c, LuaCommand::FinishRound))
+}
+
+fn player_views(cmds: &[LuaCommand], pid: &str) -> Vec<Value> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            LuaCommand::RenderPlayer { player_id, view } if player_id == pid => Some(view.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn funniest_answer_full_flow() {
+    let e = load(
+        "funniest_answer",
+        &["p1", "p2", "p3"],
+        json!({"question": "Тестовый вопрос?", "scoring": {"per_vote": 100}}),
+    );
+    e.on_start().unwrap();
+    let cmds = e.drain_commands();
+    assert!(matches!(&cmds[0], LuaCommand::RenderScreen(v) if v["text"] == "Тестовый вопрос?"));
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, LuaCommand::StartTimer { seconds: 60 }))
+    );
+
+    // Input phase: everyone answers.
+    for (pid, text) in [("p1", "шутка1"), ("p2", "шутка2"), ("p3", "шутка3")] {
+        e.on_player_action(pid, json!({"text": text})).unwrap();
+        e.drain_commands();
+    }
+
+    // Host reveals answers one by one.
+    e.on_host_action("show", json!({})).unwrap();
+    e.drain_commands();
+    for expected in ["шутка1", "шутка2", "шутка3"] {
+        e.on_host_action("next", json!({})).unwrap();
+        let cmds = e.drain_commands();
+        assert!(matches!(&cmds[0], LuaCommand::RenderScreen(v) if v["text"] == expected));
+    }
+
+    // Voting: own answer must be excluded from each player's options.
+    e.on_host_action("vote", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    let p1_options = player_views(&cmds, "p1").last().unwrap()["buttons"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(p1_options.len(), 2);
+    assert!(p1_options.iter().all(|b| b["id"] != "p1"));
+
+    // Self-vote is rejected; votes for others count.
+    e.on_player_action("p1", json!({"choice": "p1"})).unwrap();
+    assert!(player_views(&e.drain_commands(), "p1").is_empty());
+    e.on_player_action("p1", json!({"choice": "p2"})).unwrap();
+    e.drain_commands();
+    e.on_player_action("p3", json!({"choice": "p2"})).unwrap();
+    e.drain_commands();
+    e.on_player_action("p2", json!({"choice": "p1"})).unwrap();
+    e.drain_commands();
+
+    // End vote: p2 gets 2 votes, p1 gets 1.
+    e.on_host_action("end_vote", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    let mut scores = score_cmds(&cmds);
+    scores.sort();
+    assert_eq!(scores, vec![("p1".into(), 100), ("p2".into(), 200)]);
+
+    e.on_host_action("finish", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn funniest_answer_vote_timer_tallies() {
+    let e = load("funniest_answer", &["p1", "p2"], json!({}));
+    e.on_start().unwrap();
+    e.drain_commands();
+    e.on_player_action("p1", json!({"text": "a"})).unwrap();
+    e.on_player_action("p2", json!({"text": "b"})).unwrap();
+    e.drain_commands();
+    e.on_host_action("show", json!({})).unwrap();
+    e.on_host_action("vote", json!({})).unwrap();
+    e.drain_commands();
+    e.on_player_action("p1", json!({"choice": "p2"})).unwrap();
+    e.drain_commands();
+    // Vote timer expiry tallies without host action.
+    e.on_timer_end().unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p2".into(), 100)]);
+}
+
+#[test]
+fn funniest_answer_no_answers_finishes() {
+    let e = load("funniest_answer", &["p1"], json!({}));
+    e.on_start().unwrap();
+    e.drain_commands();
+    e.on_host_action("show", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}

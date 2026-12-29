@@ -6,11 +6,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// A sandboxed Lua round instance. The core knows nothing about game rules;
-/// each round is a script exposing `on_start`, `on_player_action`,
-/// `on_host_action`, `on_timer_end` and calling back into the host API
-/// (`render_screen`, `render_player`, `render_host`, `add_score`, `start_timer`,
-/// `finish_round`). Callbacks push commands onto a queue that the room runtime
-/// drains and broadcasts.
+/// each round is a script exposing `on_start`, `on_player_action` and
+/// `on_host_action`, calling back into the host API (`render_screen`,
+/// `render_player`, `render_host`, `add_score`, `play_sound`, `finish_round`).
+/// Callbacks push commands onto a queue that the room runtime drains and
+/// broadcasts. All pacing is host-driven — there are no server timers.
 pub struct RoundEngine {
     lua: Lua,
     commands: Arc<Mutex<Vec<LuaCommand>>>,
@@ -29,9 +29,6 @@ pub enum LuaCommand {
     AddScore {
         player_id: String,
         points: i32,
-    },
-    StartTimer {
-        seconds: u32,
     },
     /// Client-side sound effect trigger, e.g. `play_sound("tick")`.
     PlaySound {
@@ -149,16 +146,6 @@ impl RoundEngine {
         {
             let q = commands.clone();
             globals.set(
-                "start_timer",
-                lua.create_function(move |_, seconds: u32| {
-                    q.lock().unwrap().push(LuaCommand::StartTimer { seconds });
-                    Ok(())
-                })?,
-            )?;
-        }
-        {
-            let q = commands.clone();
-            globals.set(
                 "play_sound",
                 lua.create_function(move |_, name: String| {
                     q.lock().unwrap().push(LuaCommand::PlaySound { name });
@@ -191,10 +178,6 @@ impl RoundEngine {
     pub fn on_host_action(&self, action: &str, payload: serde_json::Value) -> LuaResult<()> {
         let payload = json_to_lua(&self.lua, &payload)?;
         self.call_hook("on_host_action", (action, payload))
-    }
-
-    pub fn on_timer_end(&self) -> LuaResult<()> {
-        self.call_hook("on_timer_end", ())
     }
 
     /// Drain all commands emitted since the last drain.
@@ -299,13 +282,12 @@ mod tests {
             function on_start()
                 render_screen({ type = "text_display", title = "hi" })
                 add_score("p1", 100)
-                start_timer(5)
                 play_sound("tick")
             end
             function on_player_action(id, payload)
                 render_player(id, { type = "text_display", text = payload.text })
             end
-            function on_timer_end() finish_round() end
+            function on_host_action(action) if action == "finish" then finish_round() end end
             "#,
         );
         let players = vec![serde_json::json!({"id": "p1", "name": "A", "emoji": "🙂"})];
@@ -313,11 +295,10 @@ mod tests {
 
         engine.on_start().unwrap();
         let cmds = engine.drain_commands();
-        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds.len(), 3);
         assert!(matches!(cmds[0], LuaCommand::RenderScreen(_)));
         assert!(matches!(cmds[1], LuaCommand::AddScore { points: 100, .. }));
-        assert!(matches!(cmds[2], LuaCommand::StartTimer { seconds: 5 }));
-        assert!(matches!(&cmds[3], LuaCommand::PlaySound { name } if name == "tick"));
+        assert!(matches!(&cmds[2], LuaCommand::PlaySound { name } if name == "tick"));
         assert!(engine.drain_commands().is_empty());
 
         engine
@@ -328,7 +309,9 @@ mod tests {
             matches!(&cmds[0], LuaCommand::RenderPlayer { player_id, .. } if player_id == "p1")
         );
 
-        engine.on_timer_end().unwrap();
+        engine
+            .on_host_action("finish", serde_json::json!({}))
+            .unwrap();
         assert!(matches!(
             engine.drain_commands()[0],
             LuaCommand::FinishRound

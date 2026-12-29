@@ -421,7 +421,15 @@ async fn websocket_funniest_answer_flow() {
 #[tokio::test]
 #[ignore = "requires running server + Postgres"]
 async fn websocket_guess_the_answer_flow() {
-    let room = setup_room_with("guess_the_answer", json!({}), 2).await;
+    let room = setup_room_with(
+        "guess_the_answer",
+        json!({ "questions": [
+            { "text": "Вопрос А?", "options": ["а1", "а2", "а3"] },
+            { "text": "Вопрос Б?", "options": ["б1", "б2", "б3"] }
+        ] }),
+        2,
+    )
+    .await;
     let (p1, t1) = &room.players[0];
     let (p2, t2) = &room.players[1];
 
@@ -436,6 +444,13 @@ async fn websocket_guess_the_answer_flow() {
         Some(&room.token),
     )
     .await;
+
+    // Round title arrives with the started event.
+    let started = recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "started"
+    })
+    .await;
+    assert_eq!(started["title"], "Угадай, что ответил(а)");
 
     // Each player receives a text_input with a unique prompt.
     let in1 = recv_matching(&mut ws1, |v| {
@@ -456,20 +471,45 @@ async fn websocket_guess_the_answer_flow() {
     .await;
 
     host_action(&mut host, "show", json!({})).await;
+
+    // Everyone but the answer's owner gets 4 options including the real answer.
+    let options = recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["type"] == "button_grid"
+    })
+    .await;
+    let buttons = options["view"]["buttons"].as_array().unwrap();
+    assert_eq!(buttons.len(), 4);
+    let correct = buttons
+        .iter()
+        .find(|b| b["label"] == "ответ1")
+        .expect("real answer among options");
+    let correct_id = correct["id"].as_str().unwrap();
+
+    // The owner does not vote.
+    player_action(&mut ws1, json!({ "choice": correct_id })).await;
+    player_action(&mut ws2, json!({ "choice": correct_id })).await;
+    recv_matching(&mut ws2, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Выбор принят!"
+    })
+    .await;
+
+    // Reveal auto-awards the correct guesser.
     host_action(&mut host, "reveal", json!({})).await;
     let revealed = recv_matching(&mut screen, |v| {
-        v["type"] == "render" && v["view"]["text"] == "ответ1"
+        v["type"] == "render"
+            && v["view"]["text"].as_str().unwrap_or("").contains("ответ1")
+            && v["view"]["title"]
+                .as_str()
+                .unwrap_or("")
+                .contains("ответил")
     })
     .await;
     assert!(
-        revealed["view"]["title"]
+        revealed["view"]["text"]
             .as_str()
             .unwrap()
-            .contains("ответил")
+            .contains("Угадали: 1")
     );
-
-    // Award p2 for guessing p1's answer.
-    host_action(&mut host, &format!("award:{p2}"), json!({})).await;
     let scores = recv_matching(&mut screen, |v| {
         v["type"] == "scores" && score_of(v, p2) == 100
     })
@@ -659,7 +699,7 @@ async fn websocket_truth_or_lie_flow() {
 #[tokio::test]
 #[ignore = "requires running server + Postgres"]
 async fn websocket_word_blitz_flow() {
-    let room = setup_room_with("word_blitz", json!({ "timers": { "turn": 1 } }), 3).await;
+    let room = setup_room_with("word_blitz", json!({}), 3).await;
     let (p1, t1) = &room.players[0];
     let (p2, t2) = &room.players[1];
     let (p3, t3) = &room.players[2];
@@ -693,11 +733,6 @@ async fn websocket_word_blitz_flow() {
             .all(|p| p["is_active"] == true)
     );
     recv_matching(&mut screen, |v| v["type"] == "sound" && v["name"] == "tick").await;
-    // With a 1-second turn timer, a timeout sound re-arms the timer.
-    recv_matching(&mut screen, |v| {
-        v["type"] == "sound" && v["name"] == "timeout"
-    })
-    .await;
 
     host_action(&mut host, &format!("out:{p2}"), json!({})).await;
     recv_matching(&mut screen, |v| v["type"] == "sound" && v["name"] == "fail").await;
@@ -971,6 +1006,93 @@ async fn many_concurrent_rooms_load_smoke() {
         )
         .await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires running server + Postgres"]
+async fn websocket_prev_round_rolls_back_scores() {
+    let token = new_host("prev-round").await;
+    let slug = format!("prev-{}", uuid::Uuid::new_v4());
+    let game = post(
+        "/api/games",
+        json!({ "slug": slug, "title": "Назад", "rounds": [
+            { "module": "ping_pong" },
+            { "module": "ping_pong" }
+        ] }),
+        Some(&token),
+    )
+    .await;
+    let gid = game["id"].as_str().unwrap();
+    let session = post("/api/sessions", json!({ "game_id": gid }), Some(&token)).await;
+    let code = session["room_code"].as_str().unwrap().to_string();
+    let player = post(
+        &format!("/api/sessions/{code}/join"),
+        json!({ "name": "Тест1", "emoji": "🤖" }),
+        None,
+    )
+    .await;
+    let pid = player["player"]["id"].as_str().unwrap().to_string();
+    let ptoken = player["reconnect_token"].as_str().unwrap();
+
+    let mut screen = connect_screen(&code).await;
+    let mut host = connect_host(&code, &token).await;
+    let mut ws1 = connect_player(&code, &pid, ptoken).await;
+
+    post(
+        &format!("/api/sessions/{code}/start"),
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    let started = recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "started"
+    })
+    .await;
+    assert_eq!(started["index"], 1);
+    assert_eq!(started["total"], 2);
+    assert_eq!(started["title"], "ping_pong");
+
+    // Score in round 1, finish it, land in round 2 with the score carried over.
+    post(
+        &format!("/api/sessions/{code}/players/{pid}/score"),
+        json!({ "delta": 150 }),
+        Some(&token),
+    )
+    .await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, &pid) == 150
+    })
+    .await;
+    host_action(&mut host, "finish", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "started" && v["index"] == 2
+    })
+    .await;
+
+    // Going back restarts round 1 and rolls its awards back.
+    host_action(&mut host, "prev_round", json!({})).await;
+    let back = recv_matching(&mut screen, |v| {
+        v["type"] == "round" && v["event"] == "started" && v["index"] == 1
+    })
+    .await;
+    assert_eq!(back["title"], "ping_pong");
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, &pid) == 0
+    })
+    .await;
+    assert_eq!(score_of(&scores, &pid), 0);
+    // The player is back on the fresh round's controller.
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["type"] == "button_grid"
+    })
+    .await;
+
+    post(
+        &format!("/api/sessions/{code}/finish"),
+        json!({}),
+        Some(&token),
+    )
+    .await;
 }
 
 /// Read WS messages until one matches the predicate (with a timeout).

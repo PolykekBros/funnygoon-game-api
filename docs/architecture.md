@@ -39,14 +39,14 @@ flowchart LR
 
 1. **Durable (PostgreSQL):** hosts, game definitions (content), session records,
    players, final scores. Survives restarts; queried via REST.
-2. **Live (RAM):** active rooms, current phase, timers, per-player UI. Held in
+2. **Live (RAM):** active rooms, current phase, per-player UI. Held in
    `AppState.rooms` (`Arc<RwLock<HashMap<code, Room>>>`). Authoritative during
    play; flushed to PostgreSQL when a session finishes.
 
 ## Server-Driven UI (SDUI)
 
 The Flutter client ships a fixed set of UI primitives (`text_display`,
-`text_input`, `button_grid`, `betting_control`, `timer`, `player_list`,
+`text_input`, `button_grid`, `betting_control`, `player_list`,
 `leaderboard`). A Lua round emits JSON describing which primitive to show and
 with what data; the client renders it and sends back `player_action` /
 `host_action` events. Adding a new round never requires a client rebuild.
@@ -63,7 +63,7 @@ sequenceDiagram
     P->>S: POST /sessions/:code/join
     H->>S: POST /sessions/:code/start
     S->>L: on_start()
-    L-->>S: render_screen / render_player / start_timer
+    L-->>S: render_screen / render_player / add_score
     S-->>P: SDUI render (WS)
     P->>S: player_action
     S->>L: on_player_action(id, payload)

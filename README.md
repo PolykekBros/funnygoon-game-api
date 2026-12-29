@@ -55,7 +55,7 @@ web/        Compiled Flutter Web client (served when WEB_DIR is set)
 ## Status
 
 Stages 1–5 are done: REST + rooms + lobby, the Lua engine wired into a live
-room runtime (SDUI render loop, timers, round sequencing, reconnect), all five
+room runtime (SDUI render loop, round sequencing, reconnect), all five
 playable rounds — `funniest_answer`, `guess_the_answer`, `betting`,
 `truth_or_lie`, `word_blitz` — with question packs, sound triggers, and full
 test coverage, plus Flutter Web static hosting, a Podman container image

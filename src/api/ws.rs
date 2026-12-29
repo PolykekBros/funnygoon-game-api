@@ -202,7 +202,14 @@ async fn handle_client_message(
             if role != Role::Host {
                 return;
             }
-            send_cmd(state, code, RoomCommand::HostAction { action, payload }).await;
+            // Reserved core-level navigation: step back through the playlist.
+            // Never forwarded to Lua, so round scripts can't shadow it.
+            let cmd = if action == "prev_round" {
+                RoomCommand::PrevRound
+            } else {
+                RoomCommand::HostAction { action, payload }
+            };
+            send_cmd(state, code, cmd).await;
         }
     }
 }

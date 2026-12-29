@@ -3,9 +3,7 @@ use crate::state::AppState;
 use crate::ws::{Outgoing, PlayerScore, RenderTarget, Role, RoomCommand, ServerMessage};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
-use tokio::time::Instant;
 use uuid::Uuid;
 
 /// One step in a game's round playlist.
@@ -32,7 +30,8 @@ pub fn parse_playlist(rounds: &serde_json::Value) -> Vec<RoundStep> {
 }
 
 /// Per-room runtime actor. Owns the Lua engine and authoritative live state;
-/// receives commands over mpsc and broadcasts SDUI messages over the room channel.
+/// receives commands over mpsc and broadcasts SDUI messages over the room
+/// channel. All pacing is host-driven — the runtime has no timers.
 pub struct RoomRuntime {
     state: AppState,
     code: String,
@@ -44,8 +43,10 @@ pub struct RoomRuntime {
     players: HashMap<Uuid, PlayerScore>,
     tx: broadcast::Sender<Outgoing>,
     rx: mpsc::Receiver<RoomCommand>,
-    timer_deadline: Option<Instant>,
     finished: bool,
+    /// Roster snapshot taken when each round first started; stepping back
+    /// restores it so a replayed round doesn't double-award points.
+    round_start_scores: Vec<HashMap<Uuid, PlayerScore>>,
     /// Last rendered view per audience, replayed in reconnect snapshots.
     last_screen_view: Option<serde_json::Value>,
     last_host_view: Option<serde_json::Value>,
@@ -75,8 +76,8 @@ impl RoomRuntime {
             players,
             tx,
             rx,
-            timer_deadline: None,
             finished: false,
+            round_start_scores: Vec::new(),
             last_screen_view: None,
             last_host_view: None,
             last_player_views: HashMap::new(),
@@ -85,28 +86,10 @@ impl RoomRuntime {
 
     pub async fn run(mut self) {
         self.start_round();
-        loop {
-            if self.finished {
-                break;
-            }
-            let sleep = match self.timer_deadline {
-                Some(d) => tokio::time::sleep_until(d),
-                None => tokio::time::sleep(Duration::from_secs(3600)),
-            };
-            tokio::pin!(sleep);
-            tokio::select! {
-                cmd = self.rx.recv() => {
-                    match cmd {
-                        Some(c) => self.handle(c).await,
-                        None => break,
-                    }
-                }
-                _ = &mut sleep => {
-                    if self.timer_deadline.map(|d| Instant::now() >= d).unwrap_or(false) {
-                        self.timer_deadline = None;
-                        self.call_timer_end();
-                    }
-                }
+        while !self.finished {
+            match self.rx.recv().await {
+                Some(c) => self.handle(c).await,
+                None => break,
             }
         }
     }
@@ -135,6 +118,9 @@ impl RoomRuntime {
             RoomCommand::Kick { player_id } => {
                 self.kick(player_id).await;
             }
+            RoomCommand::PrevRound => {
+                self.prev_round();
+            }
             RoomCommand::Snapshot { role, player_id } => {
                 self.send_snapshot(role, player_id);
             }
@@ -152,12 +138,19 @@ impl RoomRuntime {
             self.broadcast(Outgoing::all(ServerMessage::Round {
                 event: "completed".into(),
                 module: None,
+                title: None,
                 index: None,
                 total: Some(self.playlist.len()),
             }));
             self.broadcast(Outgoing::all(self.scores_msg()));
             return;
         };
+
+        // Snapshot the roster the first time this round starts so stepping
+        // back can roll the scores it awards back to this point.
+        if self.round_start_scores.len() <= self.round_index {
+            self.round_start_scores.push(self.players.clone());
+        }
 
         let roster: Vec<serde_json::Value> = self
             .players
@@ -172,6 +165,7 @@ impl RoomRuntime {
                 self.broadcast(Outgoing::all(ServerMessage::Round {
                     event: "started".into(),
                     module: Some(step.module.clone()),
+                    title: Some(self.module_title(&step.module)),
                     index: Some(self.round_index + 1),
                     total: Some(self.playlist.len()),
                 }));
@@ -194,13 +188,15 @@ impl RoomRuntime {
         }
     }
 
-    fn call_timer_end(&mut self) {
-        if let Some(engine) = &self.engine
-            && let Err(e) = engine.on_timer_end()
-        {
-            self.lua_error(e);
-        }
-        self.drain();
+    /// Human-readable round title from `games/<module>/config.json`,
+    /// falling back to the module id.
+    fn module_title(&self, module: &str) -> String {
+        let path = self.games_dir.join(module).join("config.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v.get("title").and_then(|t| t.as_str()).map(String::from))
+            .unwrap_or_else(|| module.to_string())
     }
 
     /// Drain Lua commands and apply/broadcast them.
@@ -244,11 +240,6 @@ impl RoomRuntime {
                         self.apply_score(id, points);
                     }
                 }
-                LuaCommand::StartTimer { seconds } => {
-                    self.timer_deadline =
-                        Some(Instant::now() + Duration::from_secs(seconds as u64));
-                    self.broadcast(Outgoing::all(ServerMessage::Timer { seconds }));
-                }
                 LuaCommand::PlaySound { name } => {
                     self.broadcast(Outgoing::all(ServerMessage::Sound { name }));
                 }
@@ -261,11 +252,40 @@ impl RoomRuntime {
     }
 
     fn advance_round(&mut self) {
-        self.timer_deadline = None;
         self.engine = None;
         self.clear_views();
         self.round_index += 1;
         // Leaderboard between rounds.
+        self.broadcast(Outgoing::all(self.scores_msg()));
+        self.start_round();
+    }
+
+    /// Step back to the previous round (or restart the current one when the
+    /// playlist is exhausted). Scores roll back to the snapshot taken when
+    /// the target round first started; players who joined later are kept.
+    fn prev_round(&mut self) {
+        if self.playlist.is_empty() {
+            return;
+        }
+        let target = self
+            .round_index
+            .saturating_sub(1)
+            .min(self.playlist.len() - 1);
+        let Some(snapshot) = self.round_start_scores.get(target) else {
+            return;
+        };
+        for (id, saved) in snapshot {
+            if let Some(p) = self.players.get_mut(id) {
+                p.score = saved.score;
+            }
+        }
+        self.round_start_scores.truncate(target);
+        self.engine = None;
+        self.clear_views();
+        self.round_index = target;
+        for id in self.players.keys().copied().collect::<Vec<_>>() {
+            self.persist_player(id);
+        }
         self.broadcast(Outgoing::all(self.scores_msg()));
         self.start_round();
     }
@@ -314,6 +334,7 @@ impl RoomRuntime {
             "round_index": self.round_index + 1,
             "total_rounds": self.playlist.len(),
             "module": self.playlist.get(self.round_index).map(|s| s.module.clone()),
+            "title": self.playlist.get(self.round_index).map(|s| self.module_title(&s.module)),
             "scores": self.players.values().collect::<Vec<_>>(),
             "view": current_view,
         });
@@ -333,7 +354,6 @@ impl RoomRuntime {
             return;
         }
         self.finished = true;
-        self.timer_deadline = None;
         self.engine = None;
         self.clear_views();
         let scores: Vec<PlayerScore> = self.players.values().cloned().collect();
@@ -347,6 +367,7 @@ impl RoomRuntime {
         self.broadcast(Outgoing::all(ServerMessage::Round {
             event: "finished".into(),
             module: None,
+            title: None,
             index: None,
             total: Some(self.playlist.len()),
         }));

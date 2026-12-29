@@ -1,1 +1,23 @@
-{"module": "betting", "title": "Ставки / Лудомания", "description": "Бинарный выбор, затем ставка и прогноз числа; ближайший прогноз забирает банк.", "phases": ["choice", "stake", "results"], "question": "Что съедят быстрее: мандарины или конфеты?", "options": [{"id": "a", "label": "Мандарины"}, {"id": "b", "label": "Конфеты"}], "max_number": 20, "timers": {"choice": 30, "stake": 45}, "min_stake": 10}
+{
+  "module": "betting",
+  "title": "Ставки / Лудомания",
+  "description": "Бинарный выбор, затем ставка и прогноз числа; ближайший прогноз забирает банк.",
+  "phases": [
+    "choice",
+    "stake",
+    "results"
+  ],
+  "question": "Что съедят быстрее: мандарины или конфеты?",
+  "options": [
+    {
+      "id": "a",
+      "label": "Мандарины"
+    },
+    {
+      "id": "b",
+      "label": "Конфеты"
+    }
+  ],
+  "max_number": 20,
+  "min_stake": 10
+}

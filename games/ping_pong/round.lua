@@ -29,6 +29,3 @@ function on_host_action(action, payload)
     end
 end
 
-function on_timer_end()
-    finish_round()
-end

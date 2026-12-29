@@ -6,7 +6,7 @@
 --            угадавших сторону делят банк проигравших (ничья — банк делится).
 --
 -- config: question, options = { {id, label}, {id, label} }, max_number,
---         timers.choice / timers.stake, min_stake.
+--         min_stake. Таймеров нет: все переходы делает ведущий кнопками.
 --
 -- Итоги (stake): ведущий жмёт «Победило: <сторона>» (host_action "side:<id>"),
 -- получает TextInput и вводит реальное число (host_action "resolve",
@@ -14,9 +14,6 @@
 -- поддерживается (тесты, старые клиенты).
 
 local cfg = config or {}
-local timers = cfg.timers or {}
-local CHOICE_SECONDS = timers.choice or 30
-local STAKE_SECONDS = timers.stake or 45
 local MAX_NUMBER = cfg.max_number or 20
 local MIN_STAKE = cfg.min_stake or 10
 
@@ -70,7 +67,6 @@ local function begin_stake()
             prompt = "Ставка и прогноз числа (0.." .. MAX_NUMBER .. ")",
         })
     end
-    start_timer(STAKE_SECONDS)
 end
 
 -- Ведущий вводит реальное число и правильную сторону: payload = { number, side }.
@@ -146,7 +142,6 @@ function on_start()
     render_screen({ type = "text_display", title = "Ставки", text = question })
     host_buttons({ { id = "stake", label = "Перейти к ставкам" } })
     render_player("*", { type = "button_grid", buttons = options })
-    start_timer(CHOICE_SECONDS)
 end
 
 function on_player_action(player_id, payload)
@@ -201,11 +196,3 @@ function on_host_action(action, payload)
     end
 end
 
-function on_timer_end()
-    if phase == "choice" then
-        begin_stake()
-    elseif phase == "stake" then
-        -- Без ввода ведущего итоги не подвести: ждём кнопку «Подвести итоги».
-        render_screen({ type = "text_display", title = "Ставки закрыты", text = "Ведущий, введите реальное число и подведите итоги" })
-    end
-end

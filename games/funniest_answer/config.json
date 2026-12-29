@@ -2,7 +2,11 @@
   "module": "funniest_answer",
   "title": "Самый смешной ответ",
   "description": "Игроки придумывают смешные ответы, затем голосуют за лучший.",
-  "phases": ["input", "vote"],
-  "timers": { "input": 60, "vote": 30 },
-  "scoring": { "per_vote": 100 }
+  "phases": [
+    "input",
+    "vote"
+  ],
+  "scoring": {
+    "per_vote": 100
+  }
 }

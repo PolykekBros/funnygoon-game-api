@@ -1,15 +1,14 @@
 -- «Словесный блиц на выбывание» (Word Blitz).
 -- Механика: телефоны не задействованы (показывают заставку).
--- TV: сетка аватарок (player_list) + таймер. Ведущий называет категорию,
--- игроки по кругу называют слова; не назвал вовремя — ведущий жмёт «Выбыл».
+-- TV: сетка аватарок (player_list). Ведущий называет категорию,
+-- игроки по кругу называют слова; не назвал — ведущий жмёт «Выбыл».
 -- Последний оставшийся получает финальный бонус от скрипта.
+-- Таймеров нет: темп задаёт ведущий.
 --
--- config: timers.turn, scoring.survivor_bonus, category.
+-- config: scoring.survivor_bonus, category.
 
 local cfg = config or {}
-local timers = cfg.timers or {}
 local scoring = cfg.scoring or {}
-local TURN_SECONDS = timers.turn or 10
 local BONUS = scoring.survivor_bonus or 300
 local CATEGORY = cfg.category or "Назовите слово на последнюю букву предыдущего!"
 
@@ -29,7 +28,6 @@ local function host_buttons()
             buttons[#buttons + 1] = { id = "out:" .. pid, label = name .. " — выбыл" }
         end
     end
-    buttons[#buttons + 1] = { id = "reset", label = "Сбросить таймер" }
     render_host({ type = "button_grid", buttons = buttons })
 end
 
@@ -85,7 +83,6 @@ function on_start()
     render_grid()
     host_buttons()
     play_sound("tick")
-    start_timer(TURN_SECONDS)
 end
 
 function on_player_action(player_id, payload)
@@ -94,10 +91,7 @@ end
 
 function on_host_action(action, payload)
     if phase == "playing" then
-        if action == "reset" then
-            play_sound("tick")
-            start_timer(TURN_SECONDS)
-        elseif action:sub(1, 4) == "out:" then
+        if action:sub(1, 4) == "out:" then
             local pid = action:sub(5)
             if alive[pid] then
                 alive[pid] = nil
@@ -110,8 +104,6 @@ function on_host_action(action, payload)
                     end_game(winner)
                 elseif alive_count() == 0 then
                     end_game(nil)
-                else
-                    start_timer(TURN_SECONDS)
                 end
             end
         end
@@ -120,10 +112,3 @@ function on_host_action(action, payload)
     end
 end
 
-function on_timer_end()
-    if phase == "playing" then
-        -- Таймер истёк: звуковой сигнал, ведущий решает, кто выбыл.
-        play_sound("timeout")
-        start_timer(TURN_SECONDS)
-    end
-end

@@ -52,7 +52,7 @@ referencing Lua modules by id.
   "description": "Набор раундов для вечеринки",
   "is_public": true,
   "rounds": [
-    { "module": "funniest_answer", "config": { "timers": { "input": 60 } } },
+    { "module": "funniest_answer", "config": { "question": "Свой вопрос?" } },
     { "module": "betting", "config": {} }
   ]
 }

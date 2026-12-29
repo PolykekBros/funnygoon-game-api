@@ -106,14 +106,13 @@ pub enum ServerMessage {
     Round {
         event: String,
         module: Option<String>,
+        /// Human-readable round title from the module's config.json.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         index: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
         total: Option<usize>,
-    },
-    /// Countdown started by a round.
-    Timer {
-        seconds: u32,
     },
     /// Client-side sound effect trigger from Lua (`play_sound("tick")`).
     Sound {
@@ -157,6 +156,9 @@ pub enum RoomCommand {
     AdjustScore { player_id: Uuid, delta: i32 },
     /// Host removes a player from the room.
     Kick { player_id: Uuid },
+    /// Host steps back: restart the previous round, rolling back the scores
+    /// it awarded (snapshot taken when that round first started).
+    PrevRound,
     /// A (re)connecting client requests a state snapshot.
     Snapshot { role: Role, player_id: Option<Uuid> },
     /// Host ends the game; runtime persists results and stops.

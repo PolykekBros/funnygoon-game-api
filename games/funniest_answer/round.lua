@@ -5,13 +5,11 @@
 --   vote:    игроки голосуют за чужой ответ (ButtonGrid без своего).
 --   results: голоса подсчитаны, очки начислены, ведущий завершает раунд.
 --
--- config (из плейлиста игры): question, timers.input / timers.vote, scoring.per_vote.
+-- config (из плейлиста игры): question, scoring.per_vote.
+-- Таймеров нет: все переходы делает ведущий кнопками.
 
 local cfg = config or {}
-local timers = cfg.timers or {}
 local scoring = cfg.scoring or {}
-local INPUT_SECONDS = timers.input or 60
-local VOTE_SECONDS = timers.vote or 30
 local PER_VOTE = scoring.per_vote or 100
 
 local phase = "input"
@@ -62,7 +60,6 @@ local function start_vote()
         end
         render_player(p.id, { type = "button_grid", buttons = options })
     end
-    start_timer(VOTE_SECONDS)
 end
 
 local function tally()
@@ -91,7 +88,6 @@ function on_start()
     render_screen({ type = "text_display", title = "Самый смешной ответ", text = question_text() })
     host_buttons({ { id = "show", label = "Показать ответы" } })
     render_player("*", { type = "text_input", prompt = "Ваш ответ:", max_length = 120 })
-    start_timer(INPUT_SECONDS)
 end
 
 function on_player_action(player_id, payload)
@@ -137,15 +133,3 @@ function on_host_action(action, payload)
     end
 end
 
-function on_timer_end()
-    if phase == "input" then
-        -- Время вышло: сразу к раскрытию (или завершение, если ответов нет).
-        if #order == 0 then
-            finish_round()
-        else
-            begin_reveal()
-        end
-    elseif phase == "vote" then
-        tally()
-    end
-end

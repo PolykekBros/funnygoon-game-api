@@ -1,23 +1,29 @@
 -- «Угадай, что ответил(а)» (Guess the Answer).
 -- Фазы: input -> guess.
 --   input: каждому игроку раздаётся УНИКАЛЬНЫЙ вопрос из пула (TextInput).
---   guess: TV по очереди показывает [Имя] + [Вопрос]; ведущий открывает
---          правильный ответ и кликает по игрокам, которым начислить баллы.
+--          У каждого вопроса ведущий заранее задал 3 варианта ответа.
+--   guess: TV по очереди показывает [Имя] + [Вопрос]; всем, кроме автора,
+--          на телефоны приходит button_grid из 4 вариантов (3 ведущих +
+--          реальный ответ игрока). Угадавшие получают очки автоматически;
+--          ведущий может доначислить вручную.
 --
--- config: timers.input, scoring.per_award.
+-- config: questions = { {text, options = {"…","…","…"}}, … } (обязательны
+--         3 варианта на вопрос), scoring.per_award.
+-- Таймеров нет: все переходы делает ведущий кнопками.
 
 local cfg = config or {}
-local timers = cfg.timers or {}
 local scoring = cfg.scoring or {}
-local INPUT_SECONDS = timers.input or 60
 local PER_AWARD = scoring.per_award or 100
 
 local phase = "input"
 local assignment = {}   -- player_id -> question text
+local qoptions = {}     -- player_id -> { три варианта ведущего }
 local answers = {}      -- player_id -> answer text
 local order = {}        -- порядок показа: список player_id (кто ответил)
 local show_idx = 0
 local revealed = false
+local votes = {}        -- voter_id -> выбранный label
+local show_options = {} -- текущая карточка: индекс варианта -> label
 local awarded = {}      -- [show_idx] -> { player_id = true }
 
 local function host_buttons(buttons)
@@ -31,7 +37,7 @@ local function player_name(id)
     return id
 end
 
--- Кнопки ведущего для текущей карточки: раскрыть + начислить каждому игроку.
+-- Кнопки ведущего для текущей карточки: раскрыть + доначислить + дальше.
 local function award_buttons()
     local buttons = {}
     if not revealed then
@@ -48,42 +54,83 @@ local function award_buttons()
     host_buttons(buttons)
 end
 
+-- Перемешать копию списка (Фишер–Йетс).
+local function shuffled(list)
+    local t = {}
+    for i, v in ipairs(list) do t[i] = v end
+    for i = #t, 2, -1 do
+        local j = math.random(i)
+        t[i], t[j] = t[j], t[i]
+    end
+    return t
+end
+
 local function show_current()
     revealed = false
+    votes = {}
     local owner = order[show_idx]
     render_screen({
         type = "text_display",
         title = player_name(owner),
         text = assignment[owner] or "—",
     })
+    -- Варианты: 3 от ведущего + реальный ответ, порядок перемешан.
+    local labels = {}
+    for _, o in ipairs(qoptions[owner] or {}) do labels[#labels + 1] = o end
+    labels[#labels + 1] = answers[owner]
+    labels = shuffled(labels)
+    local buttons = {}
+    for i, label in ipairs(labels) do
+        buttons[#buttons + 1] = { id = "opt:" .. i, label = label }
+    end
+    for _, p in ipairs(players) do
+        if p.id == owner then
+            render_player(p.id, { type = "text_display", title = "Ваш вопрос на экране!", text = "Остальные угадывают, что вы ответили" })
+        else
+            render_player(p.id, {
+                type = "button_grid",
+                title = "Что ответил(а) " .. player_name(owner) .. "?",
+                buttons = buttons,
+            })
+        end
+    end
+    -- Индексы -> текст варианта (для проверки голосов).
+    show_options = labels
     award_buttons()
 end
 
 function on_start()
     phase = "input"
     assignment = {}
+    qoptions = {}
     answers = {}
     order = {}
     show_idx = 0
     awarded = {}
 
-    -- Раздаём уникальные вопросы (пул перемешивается).
+    -- Берём только вопросы с тремя вариантами от ведущего; пул перемешивается.
     local pool = {}
-    for _, q in ipairs(questions or {}) do pool[#pool + 1] = q.text end
-    for i = #pool, 2, -1 do
-        local j = math.random(i)
-        pool[i], pool[j] = pool[j], pool[i]
+    for _, q in ipairs(questions or {}) do
+        if q.text and q.options and #q.options >= 3 then
+            pool[#pool + 1] = q
+        end
     end
-    if #pool == 0 then pool[1] = "Расскажите что-нибудь интересное о себе" end
+    pool = shuffled(pool)
+    if #pool == 0 then
+        render_screen({ type = "text_display", title = "Угадай, что ответил(а)", text = "Нет вопросов с вариантами ответа — добавьте их в настройках игры." })
+        host_buttons({ { id = "finish", label = "Завершить раунд" } })
+        phase = "done"
+        return
+    end
 
     render_screen({ type = "text_display", title = "Угадай, что ответил(а)", text = "Отвечайте на свои вопросы на телефонах!" })
     host_buttons({ { id = "show", label = "Начать показ" } })
     for i, p in ipairs(players) do
         local q = pool[((i - 1) % #pool) + 1]
-        assignment[p.id] = q
-        render_player(p.id, { type = "text_input", prompt = q, max_length = 120 })
+        assignment[p.id] = q.text
+        qoptions[p.id] = { q.options[1], q.options[2], q.options[3] }
+        render_player(p.id, { type = "text_input", prompt = q.text, max_length = 120 })
     end
-    start_timer(INPUT_SECONDS)
 end
 
 function on_player_action(player_id, payload)
@@ -93,7 +140,39 @@ function on_player_action(player_id, payload)
         end
         answers[player_id] = payload.text
         render_player(player_id, { type = "text_display", title = "Ответ принят!", text = "Ждём остальных…" })
+    elseif phase == "guess" and not revealed and payload.choice then
+        local owner = order[show_idx]
+        if player_id == owner or votes[player_id] then return end
+        local idx = tonumber(tostring(payload.choice):match("^opt:(%d+)$"))
+        if idx and show_options and show_options[idx] then
+            votes[player_id] = show_options[idx]
+            render_player(player_id, { type = "text_display", title = "Выбор принят!", text = "Ждём, что откроет ведущий…" })
+        end
     end
+end
+
+local function reveal()
+    revealed = true
+    local owner = order[show_idx]
+    local correct = 0
+    awarded[show_idx] = awarded[show_idx] or {}
+    for pid, label in pairs(votes) do
+        if label == answers[owner] and not awarded[show_idx][pid] then
+            awarded[show_idx][pid] = true
+            add_score(pid, PER_AWARD)
+            correct = correct + 1
+            render_player(pid, { type = "text_display", title = "Верно! +" .. PER_AWARD, text = player_name(owner) .. " ответил(а): " .. answers[owner] })
+        else
+            render_player(pid, { type = "text_display", title = "Мимо!", text = player_name(owner) .. " ответил(а): " .. answers[owner] })
+        end
+    end
+    play_sound(correct > 0 and "win" or "reveal")
+    render_screen({
+        type = "text_display",
+        title = player_name(owner) .. " ответил(а):",
+        text = answers[owner] .. "\nУгадали: " .. correct,
+    })
+    award_buttons()
 end
 
 local function begin_guess()
@@ -104,7 +183,6 @@ local function begin_guess()
     end
     phase = "guess"
     show_idx = 1
-    render_player("*", { type = "text_display", title = "Угадываем!", text = "Смотрите на экран и угадывайте вслух" })
     show_current()
 end
 
@@ -112,15 +190,8 @@ function on_host_action(action, payload)
     if action == "show" and phase == "input" then
         begin_guess()
     elseif phase == "guess" then
-        local owner = order[show_idx]
         if action == "reveal" and not revealed then
-            revealed = true
-            render_screen({
-                type = "text_display",
-                title = player_name(owner) .. " ответил(а):",
-                text = answers[owner],
-            })
-            award_buttons()
+            reveal()
         elseif action:sub(1, 6) == "award:" then
             local pid = action:sub(7)
             awarded[show_idx] = awarded[show_idx] or {}
@@ -135,17 +206,12 @@ function on_host_action(action, payload)
                 show_current()
             else
                 render_screen({ type = "text_display", title = "Раунд окончен", text = "Все ответы раскрыты!" })
+                render_player("*", { type = "text_display", title = "Раунд окончен", text = "Смотрите итоги на экране!" })
                 host_buttons({ { id = "finish", label = "Завершить раунд" } })
                 phase = "done"
             end
         end
     elseif action == "finish" and phase == "done" then
         finish_round()
-    end
-end
-
-function on_timer_end()
-    if phase == "input" then
-        begin_guess()
     end
 end

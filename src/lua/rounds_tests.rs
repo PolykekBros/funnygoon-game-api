@@ -86,10 +86,6 @@ fn funniest_answer_full_flow() {
     e.on_start().unwrap();
     let cmds = e.drain_commands();
     assert!(matches!(&cmds[0], LuaCommand::RenderScreen(v) if v["text"] == "Тестовый вопрос?"));
-    assert!(
-        cmds.iter()
-            .any(|c| matches!(c, LuaCommand::StartTimer { seconds: 60 }))
-    );
 
     // Input phase: everyone answers.
     for (pid, text) in [("p1", "шутка1"), ("p2", "шутка2"), ("p3", "шутка3")] {
@@ -138,7 +134,7 @@ fn funniest_answer_full_flow() {
 }
 
 #[test]
-fn funniest_answer_vote_timer_tallies() {
+fn funniest_answer_waits_for_host_without_timers() {
     let e = load("funniest_answer", &["p1", "p2"], json!({}));
     e.on_start().unwrap();
     e.drain_commands();
@@ -149,9 +145,9 @@ fn funniest_answer_vote_timer_tallies() {
     e.on_host_action("vote", json!({})).unwrap();
     e.drain_commands();
     e.on_player_action("p1", json!({"choice": "p2"})).unwrap();
-    e.drain_commands();
-    // Vote timer expiry tallies without host action.
-    e.on_timer_end().unwrap();
+    // Nothing happens until the host ends the vote — no server timers.
+    assert!(score_cmds(&e.drain_commands()).is_empty());
+    e.on_host_action("end_vote", json!({})).unwrap();
     assert_eq!(score_cmds(&e.drain_commands()), vec![("p2".into(), 100)]);
 }
 
@@ -164,13 +160,29 @@ fn funniest_answer_no_answers_finishes() {
     assert!(has_finish(&e.drain_commands()));
 }
 
+fn guess_config() -> Value {
+    json!({"questions": [
+        {"text": "Вопрос А?", "options": ["а1", "а2", "а3"]},
+        {"text": "Вопрос Б?", "options": ["б1", "б2", "б3"]},
+        {"text": "Вопрос В?", "options": ["в1", "в2", "в3"]}
+    ]})
+}
+
+/// The 4-option button grid sent to everyone but the answer's owner.
+fn guess_buttons(cmds: &[LuaCommand], pid: &str) -> Vec<Value> {
+    player_views(cmds, pid).last().unwrap()["buttons"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
 #[test]
-fn guess_the_answer_unique_questions_and_awards() {
-    let e = load("guess_the_answer", &["p1", "p2", "p3"], json!({}));
+fn guess_the_answer_unique_questions_and_auto_awards() {
+    let e = load("guess_the_answer", &["p1", "p2", "p3"], guess_config());
     e.on_start().unwrap();
     let cmds = e.drain_commands();
 
-    // Each player gets a unique question (pool has 10, players 3).
+    // Each player gets a unique question (pool has 3, players 3).
     let prompts: Vec<String> = ["p1", "p2", "p3"]
         .iter()
         .map(|pid| {
@@ -195,48 +207,96 @@ fn guess_the_answer_unique_questions_and_awards() {
     // Host starts the show: first card shows player 1's question.
     e.on_host_action("show", json!({})).unwrap();
     let cmds = e.drain_commands();
-    assert!(matches!(&cmds.last().unwrap(), LuaCommand::RenderHost(_)));
-    let card = cmds
-        .iter()
-        .filter_map(|c| match c {
-            LuaCommand::RenderScreen(v) => Some(v),
-            _ => None,
-        })
-        .next_back()
-        .unwrap();
+    let card = screen_views(&cmds).last().unwrap().clone();
     assert_eq!(card["title"], "Игрок1");
     assert_eq!(card["text"], prompts[0]);
 
-    // Reveal shows the answer.
+    // Non-owners get 4 options: 3 host-authored + the real answer, shuffled.
+    let buttons = guess_buttons(&cmds, "p2");
+    assert_eq!(buttons.len(), 4);
+    let labels: Vec<&str> = buttons
+        .iter()
+        .map(|b| b["label"].as_str().unwrap())
+        .collect();
+    assert!(labels.contains(&"ответ-p1"));
+    // Decoys are the 3 host options of the question actually assigned to p1.
+    let decoys: Vec<&str> = match prompts[0].as_str() {
+        "Вопрос А?" => vec!["а1", "а2", "а3"],
+        "Вопрос Б?" => vec!["б1", "б2", "б3"],
+        _ => vec!["в1", "в2", "в3"],
+    };
+    for d in &decoys {
+        assert!(labels.contains(d));
+    }
+    // The owner does not vote — they get an instruction card instead.
+    let owner_view = player_views(&cmds, "p1").last().unwrap().clone();
+    assert_eq!(owner_view["type"], "text_display");
+
+    // p2 picks the real answer, p3 picks a decoy; owner's vote is ignored.
+    let correct_id = buttons.iter().find(|b| b["label"] == "ответ-p1").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let wrong_id = buttons.iter().find(|b| b["label"] == decoys[0]).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    e.on_player_action("p2", json!({"choice": correct_id}))
+        .unwrap();
+    e.drain_commands();
+    e.on_player_action("p3", json!({"choice": wrong_id}))
+        .unwrap();
+    e.drain_commands();
+    e.on_player_action("p1", json!({"choice": correct_id}))
+        .unwrap();
+    assert!(player_views(&e.drain_commands(), "p1").is_empty());
+
+    // Reveal: the correct guesser scores automatically, the other doesn't.
     e.on_host_action("reveal", json!({})).unwrap();
     let cmds = e.drain_commands();
-    assert!(matches!(&cmds[0], LuaCommand::RenderScreen(v) if v["text"] == "ответ-p1"));
+    assert_eq!(score_cmds(&cmds), vec![("p2".into(), 100)]);
+    let revealed = screen_views(&cmds).last().unwrap().clone();
+    assert!(revealed["text"].as_str().unwrap().contains("ответ-p1"));
 
-    // Award p2 twice -> only counted once; award p3 once.
-    e.on_host_action("award:p2", json!({})).unwrap();
-    assert_eq!(score_cmds(&e.drain_commands()), vec![("p2".into(), 100)]);
-    e.on_host_action("award:p2", json!({})).unwrap();
-    assert!(score_cmds(&e.drain_commands()).is_empty());
+    // Manual award still works (p3 argued their case); duplicates ignored.
     e.on_host_action("award:p3", json!({})).unwrap();
     assert_eq!(score_cmds(&e.drain_commands()), vec![("p3".into(), 100)]);
+    e.on_host_action("award:p2", json!({})).unwrap();
+    assert!(score_cmds(&e.drain_commands()).is_empty());
 
-    // Advance through remaining cards, then finish.
-    e.on_host_action("next", json!({})).unwrap();
-    e.drain_commands();
-    e.on_host_action("next", json!({})).unwrap();
-    e.drain_commands();
-    e.on_host_action("next", json!({})).unwrap();
-    e.drain_commands();
+    // Advance through remaining cards without voting, then finish.
+    for _ in 0..3 {
+        e.on_host_action("next", json!({})).unwrap();
+        e.drain_commands();
+    }
     e.on_host_action("finish", json!({})).unwrap();
     assert!(has_finish(&e.drain_commands()));
 }
 
 #[test]
 fn guess_the_answer_no_answers_finishes() {
-    let e = load("guess_the_answer", &["p1"], json!({}));
+    let e = load("guess_the_answer", &["p1"], guess_config());
     e.on_start().unwrap();
     e.drain_commands();
-    e.on_timer_end().unwrap();
+    e.on_host_action("show", json!({})).unwrap();
+    assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn guess_the_answer_requires_options() {
+    // Questions without 3 options are skipped; an empty pool ends the round
+    // with an explanatory card instead of dealing unanswerable questions.
+    let e = load(
+        "guess_the_answer",
+        &["p1"],
+        json!({"questions": [{"text": "Без вариантов?"}]}),
+    );
+    e.on_start().unwrap();
+    let cmds = e.drain_commands();
+    let card = screen_views(&cmds).last().unwrap().clone();
+    assert!(card["text"].as_str().unwrap().contains("вариантами"));
+    assert!(player_views(&cmds, "p1").is_empty());
+    e.on_host_action("finish", json!({})).unwrap();
     assert!(has_finish(&e.drain_commands()));
 }
 
@@ -489,12 +549,8 @@ fn word_blitz_elimination_and_last_standing_bonus() {
     let grid = screen_views(&cmds)[0].clone();
     assert_eq!(grid["type"], "player_list");
     assert_eq!(grid["players"].as_array().unwrap().len(), 3);
-    assert!(
-        cmds.iter()
-            .any(|c| matches!(c, LuaCommand::StartTimer { seconds: 10 }))
-    );
 
-    // Eliminate p1: grid updates, timer restarts.
+    // Eliminate p1: grid updates.
     e.on_host_action("out:p1", json!({})).unwrap();
     let cmds = e.drain_commands();
     assert!(sounds(&cmds).contains(&"fail".to_string()));
@@ -521,22 +577,11 @@ fn word_blitz_elimination_and_last_standing_bonus() {
 }
 
 #[test]
-fn word_blitz_reset_timer_and_timeout() {
-    let e = load("word_blitz", &["p1", "p2"], json!({"timers": {"turn": 7}}));
+fn word_blitz_host_controls_pace_without_timers() {
+    let e = load("word_blitz", &["p1", "p2"], json!({}));
     e.on_start().unwrap();
     e.drain_commands();
+    // The old "reset" (timer restart) action is gone — it must be a no-op.
     e.on_host_action("reset", json!({})).unwrap();
-    let cmds = e.drain_commands();
-    assert!(matches!(
-        cmds.last().unwrap(),
-        LuaCommand::StartTimer { seconds: 7 }
-    ));
-    // Timeout re-arms the timer with a sound, nobody is auto-eliminated.
-    e.on_timer_end().unwrap();
-    let cmds = e.drain_commands();
-    assert!(sounds(&cmds).contains(&"timeout".to_string()));
-    assert!(matches!(
-        cmds.last().unwrap(),
-        LuaCommand::StartTimer { seconds: 7 }
-    ));
+    assert!(e.drain_commands().is_empty());
 }

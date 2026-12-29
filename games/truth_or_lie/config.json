@@ -1,1 +1,14 @@
-{"module": "truth_or_lie", "title": "Правда или Ложь", "description": "Живые истории: очередь рассказчиков на TV, голосование на телефонах, пульт начисления у ведущего.", "phases": ["story", "vote", "award"], "timers": {"story": 60, "vote": 20}, "scoring": {"per_guess": 50}, "voting": true}
+{
+  "module": "truth_or_lie",
+  "title": "Правда или Ложь",
+  "description": "Живые истории: очередь рассказчиков на TV, голосование на телефонах, пульт начисления у ведущего.",
+  "phases": [
+    "story",
+    "vote",
+    "award"
+  ],
+  "scoring": {
+    "per_guess": 50
+  },
+  "voting": true
+}

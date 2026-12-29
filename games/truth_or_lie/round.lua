@@ -10,13 +10,10 @@
 --          открывает правду — угадавшие получают очки.
 --   award: ведущий может доначислить баллы вручную и перейти к следующему.
 --
--- config: timers.story / timers.vote, scoring.per_guess, voting (bool).
+-- config: scoring.per_guess, voting (bool). Таймеров нет: ведущий управляет темпом.
 
 local cfg = config or {}
-local timers = cfg.timers or {}
 local scoring = cfg.scoring or {}
-local STORY_SECONDS = timers.story or 60
-local VOTE_SECONDS = timers.vote or 20
 local PER_GUESS = scoring.per_guess or 50
 local VOTING = cfg.voting ~= false
 
@@ -71,7 +68,6 @@ local function show_story()
         extra[#extra + 1] = { id = "vote", label = "Голосование" }
     end
     award_buttons(extra)
-    start_timer(STORY_SECONDS)
 end
 
 local function start_vote()
@@ -91,7 +87,6 @@ local function start_vote()
             } })
         end
     end
-    start_timer(VOTE_SECONDS)
 end
 
 local function reveal(kind)
@@ -165,12 +160,3 @@ function on_host_action(action, payload)
     end
 end
 
-function on_timer_end()
-    if phase == "story" then
-        -- Время рассказа вышло: ведущий решает сам (пульт остаётся активным).
-        render_screen({ type = "text_display", title = "Время вышло", text = "Ведущий, начислите баллы или запустите голосование" })
-    elseif phase == "vote" then
-        -- Без раскрытия итоги не подвести: ждём решение ведущего.
-        render_screen({ type = "text_display", title = "Голосование закрыто", text = "Ведущий, откройте правду!" })
-    end
-end

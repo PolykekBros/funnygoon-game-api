@@ -335,7 +335,16 @@ pub async fn delete_session(
         .bind(session.id)
         .execute(&state.db)
         .await?;
-    state.rooms.write().await.remove(&code);
+    // Tell connected clients the room is gone before dropping the channel,
+    // so they exit instead of silently reconnecting forever.
+    {
+        let mut rooms = state.rooms.write().await;
+        if let Some(room) = rooms.remove(&code) {
+            room.broadcast(crate::ws::Outgoing::all(crate::ws::ServerMessage::Error {
+                message: "room closed by host".into(),
+            }));
+        }
+    }
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 

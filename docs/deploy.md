@@ -11,8 +11,10 @@ served from the same process.
 podman build -t funnygoon-game-api -f Containerfile .
 
 # With the Flutter client: build Flutter Web into ./web first, then build.
-#   (in the client repo)  flutter build web --release
+#   (in the client repo)  flutter build web --release --no-web-resources-cdn
 #   cp -r <client>/build/web/* web/
+# --no-web-resources-cdn bundles CanvasKit locally so LAN/offline parties
+# don't depend on gstatic.com. Built web/ output is gitignored (build artifact).
 podman build -t funnygoon-game-api -f Containerfile .
 ```
 
@@ -61,6 +63,12 @@ GAMES_DIR=games WEB_DIR=/path/to/flutter/build/web \
 
 The binary serves REST (`/api/*`), WebSocket (`/ws/{code}`), and the SPA
 (everything else, with `index.html` fallback) from one process.
+
+Guests join by room code or by scanning the QR shown on the TV lobby / host
+room card: it opens `<origin>/?join=CODE`, which the SPA turns into the join
+form with the code prefilled. The QR uses the page's own origin, so it works
+on LAN IPs without extra configuration — just make sure phones can reach the
+same address the TV page was opened at.
 
 ## Production notes
 

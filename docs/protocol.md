@@ -102,8 +102,10 @@ The round calls back into the core:
 
 The engine also injects three globals before `on_start`: `players` (roster:
 `{ id, name, emoji, score }`), `config` (the round's `config` object from the
-game playlist), and `questions` (contents of `games/<module>/questions.json`,
-or `[]` when absent). Lua scripts run sandboxed — `os`, `io`, `package`,
+game playlist), and `questions` (a non-empty `config.questions` array from
+the playlist overrides the pack; otherwise contents of
+`games/<module>/questions.json`, or `[]` when absent). Lua scripts run
+sandboxed — `os`, `io`, `package`,
 `debug`, `dofile`, `loadfile` are removed.
 
 ## Shipped rounds

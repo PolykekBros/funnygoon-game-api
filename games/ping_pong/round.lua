@@ -14,7 +14,8 @@ function on_start()
 end
 
 function on_player_action(player_id, payload)
-    if payload.action == "ping" then
+    -- SDUI button_grid sends {choice = id}; {action} kept for raw test clients.
+    if payload.choice == "ping" or payload.action == "ping" then
         pings = pings + 1
         add_score(player_id, 10)
         render_player(player_id, { type = "text_display", title = "Понг!", text = "Вы нажали Пинг #" .. pings })

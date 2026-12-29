@@ -69,13 +69,21 @@ impl RoundEngine {
         globals.set("players", players_tbl)?;
         globals.set("config", json_to_lua(&lua, config)?)?;
 
-        // Optional question pack: games/<module>/questions.json -> `questions` global.
-        let pack_path = module_dir.join("questions.json");
-        let pack = if pack_path.exists() {
-            let raw = std::fs::read_to_string(&pack_path).map_err(mlua::Error::external)?;
-            serde_json::from_str::<serde_json::Value>(&raw).map_err(mlua::Error::external)?
-        } else {
-            serde_json::json!([])
+        // Question pack: a non-empty `config.questions` array from the game
+        // playlist wins; otherwise fall back to games/<module>/questions.json.
+        let custom = config.get("questions").and_then(|q| q.as_array());
+        let pack = match custom {
+            Some(arr) if !arr.is_empty() => serde_json::Value::Array(arr.clone()),
+            _ => {
+                let pack_path = module_dir.join("questions.json");
+                if pack_path.exists() {
+                    let raw = std::fs::read_to_string(&pack_path).map_err(mlua::Error::external)?;
+                    serde_json::from_str::<serde_json::Value>(&raw)
+                        .map_err(mlua::Error::external)?
+                } else {
+                    serde_json::json!([])
+                }
+            }
         };
         globals.set("questions", json_to_lua(&lua, &pack)?)?;
 
@@ -353,6 +361,46 @@ mod tests {
         };
         assert_eq!(view["title"], "Первый?");
         assert_eq!(view["n"], 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn config_questions_override_pack_file() {
+        let dir = std::env::temp_dir().join(format!("fg-cfgq-{}", uuid::Uuid::new_v4()));
+        write_round(
+            &dir,
+            r#"
+            function on_start()
+                render_screen({ type = "text_display", title = questions[1].text, n = #questions })
+            end
+            "#,
+        );
+        std::fs::write(dir.join("questions.json"), r#"[{"text":"Файловый?"}]"#).unwrap();
+        let config = serde_json::json!({"questions": [{"text": "Свой?"}, {"text": "Ещё?"}]});
+        let engine = RoundEngine::load(&dir, &[], &config).unwrap();
+        engine.on_start().unwrap();
+        let LuaCommand::RenderScreen(view) = &engine.drain_commands()[0] else {
+            panic!("expected render_screen");
+        };
+        assert_eq!(view["title"], "Свой?");
+        assert_eq!(view["n"], 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn empty_config_questions_fall_back_to_pack_file() {
+        let dir = std::env::temp_dir().join(format!("fg-cfgq-empty-{}", uuid::Uuid::new_v4()));
+        write_round(
+            &dir,
+            r#"function on_start() render_screen({ type = "text_display", title = questions[1].text }) end"#,
+        );
+        std::fs::write(dir.join("questions.json"), r#"[{"text":"Файловый?"}]"#).unwrap();
+        let engine = RoundEngine::load(&dir, &[], &serde_json::json!({"questions": []})).unwrap();
+        engine.on_start().unwrap();
+        let LuaCommand::RenderScreen(view) = &engine.drain_commands()[0] else {
+            panic!("expected render_screen");
+        };
+        assert_eq!(view["title"], "Файловый?");
         std::fs::remove_dir_all(&dir).ok();
     }
 

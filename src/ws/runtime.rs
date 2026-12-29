@@ -46,6 +46,10 @@ pub struct RoomRuntime {
     rx: mpsc::Receiver<RoomCommand>,
     timer_deadline: Option<Instant>,
     finished: bool,
+    /// Last rendered view per audience, replayed in reconnect snapshots.
+    last_screen_view: Option<serde_json::Value>,
+    last_host_view: Option<serde_json::Value>,
+    last_player_views: HashMap<Uuid, serde_json::Value>,
 }
 
 impl RoomRuntime {
@@ -73,6 +77,9 @@ impl RoomRuntime {
             rx,
             timer_deadline: None,
             finished: false,
+            last_screen_view: None,
+            last_host_view: None,
+            last_player_views: HashMap::new(),
         }
     }
 
@@ -204,12 +211,14 @@ impl RoomRuntime {
         for cmd in cmds {
             match cmd {
                 LuaCommand::RenderScreen(view) => {
+                    self.last_screen_view = Some(view.clone());
                     self.broadcast(Outgoing::screen(ServerMessage::Render {
                         target: RenderTarget::Screen,
                         view,
                     }));
                 }
                 LuaCommand::RenderHost(view) => {
+                    self.last_host_view = Some(view.clone());
                     self.broadcast(Outgoing::host(ServerMessage::Render {
                         target: RenderTarget::Host,
                         view,
@@ -218,13 +227,15 @@ impl RoomRuntime {
                 LuaCommand::RenderPlayer { player_id, view } => {
                     let msg = ServerMessage::Render {
                         target: RenderTarget::Player,
-                        view,
+                        view: view.clone(),
                     };
                     if player_id == "*" {
                         for id in self.players.keys().copied().collect::<Vec<_>>() {
+                            self.last_player_views.insert(id, view.clone());
                             self.broadcast(Outgoing::player(id, msg.clone()));
                         }
                     } else if let Ok(id) = Uuid::parse_str(&player_id) {
+                        self.last_player_views.insert(id, view);
                         self.broadcast(Outgoing::player(id, msg));
                     }
                 }
@@ -252,6 +263,7 @@ impl RoomRuntime {
     fn advance_round(&mut self) {
         self.timer_deadline = None;
         self.engine = None;
+        self.clear_views();
         self.round_index += 1;
         // Leaderboard between rounds.
         self.broadcast(Outgoing::all(self.scores_msg()));
@@ -285,13 +297,25 @@ impl RoomRuntime {
         ));
     }
 
+    fn clear_views(&mut self) {
+        self.last_screen_view = None;
+        self.last_host_view = None;
+        self.last_player_views.clear();
+    }
+
     fn send_snapshot(&self, role: Role, player_id: Option<Uuid>) {
+        let current_view = match role {
+            Role::Screen => self.last_screen_view.clone(),
+            Role::Host => self.last_host_view.clone(),
+            Role::Player => player_id.and_then(|id| self.last_player_views.get(&id).cloned()),
+        };
         let view = serde_json::json!({
             "status": if self.finished { "finished" } else { "running" },
             "round_index": self.round_index + 1,
             "total_rounds": self.playlist.len(),
             "module": self.playlist.get(self.round_index).map(|s| s.module.clone()),
             "scores": self.players.values().collect::<Vec<_>>(),
+            "view": current_view,
         });
         let out = match role {
             Role::Screen => Outgoing::screen(ServerMessage::State { role, view }),
@@ -311,6 +335,7 @@ impl RoomRuntime {
         self.finished = true;
         self.timer_deadline = None;
         self.engine = None;
+        self.clear_views();
         let scores: Vec<PlayerScore> = self.players.values().cloned().collect();
         let _ = sqlx::query(
             "UPDATE sessions SET status = 'finished', finished_at = now(), state = $2 WHERE id = $1",

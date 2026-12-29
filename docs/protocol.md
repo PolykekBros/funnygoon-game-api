@@ -130,5 +130,7 @@ A player whose phone locks reconnects by opening the same WS URL with their
 original `player_id` + `reconnect_token`. On connect the server sends a `state`
 snapshot for the role — in the lobby it contains `{status: "lobby", scores}`
 (built from the live roster); during a running game it contains
-`{status, round_index, total_rounds, module, scores}` — so a rejoining client
-can rebuild its UI immediately.
+`{status, round_index, total_rounds, module, scores, view}` — so a rejoining
+client can rebuild its UI immediately. `view` is the last SDUI view rendered
+for that role/player in the current round (or `null` between rounds); the
+runtime caches views per audience and clears them when the round advances.

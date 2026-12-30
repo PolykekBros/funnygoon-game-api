@@ -22,6 +22,7 @@ local queue = {}        -- список player_id в порядке расска
 local story_idx = 0
 local votes = {}        -- voter_id -> "truth" | "lie"
 local truth = nil       -- что открыл ведущий
+local storyteller_confirmed = false
 
 local function host_buttons(buttons)
     render_host({ type = "button_grid", buttons = buttons })
@@ -58,6 +59,7 @@ local function show_story()
     phase = "story"
     votes = {}
     truth = nil
+    storyteller_confirmed = false
     local owner = storyteller()
     play_sound("story")
     render_screen({
@@ -67,6 +69,10 @@ local function show_story()
     })
     render_player("*", { type = "text_display", title = "Слушаем!", text = "Рассказывает " .. player_name(owner) })
     render_player(owner, { type = "text_display", title = "Ваш выход!", text = "Расскажите свою историю" })
+    render_player(owner, { type = "button_grid", title = "Что это было?", buttons = {
+        { id = "story_truth", label = "Я рассказал правду" },
+        { id = "story_lie", label = "Я рассказал ложь" },
+    } })
     local extra = {}
     if VOTING then
         extra[#extra + 1] = { id = "vote", label = "Голосование" }
@@ -133,7 +139,17 @@ function on_start()
 end
 
 function on_player_action(player_id, payload)
-    if phase == "vote" and (payload.choice == "truth" or payload.choice == "lie") then
+    if phase == "story" and (payload.choice == "story_truth" or payload.choice == "story_lie" or payload.choice == "truth" or payload.choice == "lie") then
+        if player_id == storyteller() then
+            storyteller_confirmed = true
+            render_player(player_id, { type = "text_display", title = "Ответ принят", text = "Ведущий может продолжить раунд." })
+            if VOTING then
+                host_buttons({ { id = "vote", label = "Голосование" } })
+            else
+                award_buttons({})
+            end
+        end
+    elseif phase == "vote" and (payload.choice == "truth" or payload.choice == "lie") then
         if player_id ~= storyteller() then
             votes[player_id] = payload.choice
             render_player(player_id, { type = "text_display", title = "Голос принят!", text = "Ждём разоблачения…" })
@@ -143,7 +159,7 @@ end
 
 function on_host_action(action, payload)
     if action == "vote" and phase == "story" and VOTING then
-        start_vote()
+        if storyteller_confirmed then start_vote() end
     elseif (action == "truth" or action == "lie") and phase == "vote" then
         reveal(action)
     elseif action:sub(1, 5) == "plus:" then
@@ -151,6 +167,7 @@ function on_host_action(action, payload)
     elseif action:sub(1, 6) == "minus:" then
         add_score(action:sub(7), -PER_GUESS)
     elseif action == "next" and (phase == "story" or phase == "award") then
+        if phase == "story" and not storyteller_confirmed then return end
         if story_idx < #queue then
             story_idx = story_idx + 1
             show_story()

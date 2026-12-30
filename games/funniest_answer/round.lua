@@ -98,7 +98,11 @@ function on_player_action(player_id, payload)
         end
         answers[player_id] = payload.text
         render_player(player_id, { type = "text_display", title = "Ответ принят!", text = payload.text })
-        render_screen({ type = "text_display", title = "Самый смешной ответ", text = "Ответов: " .. #order })
+        local total = #players
+        local status = "Ответов: " .. #order .. " из " .. total
+        if #order == total then status = "Все отправили свои ответы!" end
+        render_screen({ type = "text_display", title = "Самый смешной ответ", text = status })
+        render_host({ type = "text_display", title = "Статус ответов", text = status })
     elseif phase == "vote" and payload.choice then
         -- Нельзя голосовать за себя или за несуществующий ответ.
         if not votes[player_id] and payload.choice ~= player_id and answers[payload.choice] then

@@ -560,6 +560,24 @@ fn challenge_vote_and_host_award() {
 }
 
 #[test]
+fn auction_host_records_bid_and_applies_double_or_loss() {
+    let e = load(
+        "auction",
+        &["p1"],
+        json!({"category": "новогодних фильмов"}),
+    );
+    e.on_start().unwrap();
+    e.on_host_action("bid:p1", json!({})).unwrap();
+    e.on_host_action("resolve", json!({"text": "75"})).unwrap();
+    e.on_host_action("success", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), 150)]);
+    e.on_host_action("bid:p1", json!({})).unwrap();
+    e.on_host_action("resolve", json!({"text": "40"})).unwrap();
+    e.on_host_action("fail", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), -40)]);
+}
+
+#[test]
 fn truth_or_lie_queue_voting_and_manual_awards() {
     let e = load("truth_or_lie", &["p1", "p2", "p3"], json!({}));
     e.on_start().unwrap();
@@ -583,9 +601,14 @@ fn truth_or_lie_queue_voting_and_manual_awards() {
         .filter(|p| *p != storyteller)
         .collect();
 
-    // Storyteller's own vote must be ignored.
+    // The storyteller must confirm the story before voting can start.
+    e.on_player_action(storyteller, json!({"choice": "story_truth"}))
+        .unwrap();
+    assert!(!player_views(&e.drain_commands(), storyteller).is_empty());
     e.on_host_action("vote", json!({})).unwrap();
     e.drain_commands();
+
+    // Storyteller's own vote is ignored.
     e.on_player_action(storyteller, json!({"choice": "truth"}))
         .unwrap();
     assert!(player_views(&e.drain_commands(), storyteller).is_empty());
@@ -620,6 +643,10 @@ fn truth_or_lie_queue_voting_and_manual_awards() {
 
     // Advance through the whole queue, then finish.
     for _ in 0..3 {
+        for pid in ["p1", "p2", "p3"] {
+            e.on_player_action(pid, json!({"choice": "story_truth"}))
+                .unwrap();
+        }
         e.on_host_action("next", json!({})).unwrap();
         e.drain_commands();
     }

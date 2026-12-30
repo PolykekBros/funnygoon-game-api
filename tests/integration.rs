@@ -545,7 +545,12 @@ async fn websocket_guess_the_answer_flow() {
 #[tokio::test]
 #[ignore = "requires running server + Postgres"]
 async fn websocket_betting_flow() {
-    let room = setup_room_with("betting", json!({}), 2).await;
+    let room = setup_room_with(
+        "betting",
+        json!({"question":"Сколько виноградин?", "answer":12}),
+        2,
+    )
+    .await;
     let (p1, t1) = &room.players[0];
     let (p2, t2) = &room.players[1];
 
@@ -561,31 +566,21 @@ async fn websocket_betting_flow() {
     )
     .await;
     recv_matching(&mut ws1, |v| {
-        v["type"] == "render" && v["view"]["type"] == "button_grid"
+        v["type"] == "render" && v["view"]["type"] == "betting_control" && v["view"]["bank"] == 0
     })
     .await;
 
-    player_action(&mut ws1, json!({ "choice": "a" })).await;
-    player_action(&mut ws2, json!({ "choice": "b" })).await;
-    recv_matching(&mut ws2, |v| {
-        v["type"] == "render" && v["view"]["title"] == "Выбор принят!"
-    })
-    .await;
+    for (id, ws) in [(p1, &mut ws1), (p2, &mut ws2)] {
+        post(
+            &format!("/api/sessions/{}/players/{id}/score", room.code),
+            json!({"delta": 50}),
+            Some(&room.token),
+        )
+        .await;
+        recv_matching(ws, |v| v["type"] == "render" && v["view"]["bank"] == 50).await;
+    }
 
-    host_action(&mut host, "stake", json!({})).await;
-    recv_matching(&mut ws1, |v| {
-        v["type"] == "render" && v["view"]["type"] == "betting_control"
-    })
-    .await;
-    // Host now gets side buttons instead of a bare resolve button.
-    recv_matching(&mut host, |v| {
-        v["type"] == "render"
-            && v["view"]["type"] == "button_grid"
-            && v["view"]["buttons"][0]["id"] == "side:a"
-    })
-    .await;
-
-    player_action(&mut ws1, json!({ "stake": 10, "guess": 10 })).await;
+    player_action(&mut ws1, json!({ "stake": 10, "guess": 12 })).await;
     recv_matching(&mut ws1, |v| {
         v["type"] == "render" && v["view"]["title"] == "Ставка принята!"
     })
@@ -596,10 +591,16 @@ async fn websocket_betting_flow() {
     })
     .await;
 
-    host_action(&mut host, "resolve", json!({ "number": 10, "side": "a" })).await;
-    // p1 wins the 20-point bank; p2 loses their 10 stake.
+    recv_matching(&mut host, |v| {
+        v["type"] == "render"
+            && v["view"]["text"].as_str().is_some_and(|s| {
+                s.contains("ответ 12, ставка 10") && s.contains("ответ 15, ставка 10")
+            })
+    })
+    .await;
+    host_action(&mut host, "resolve", json!({})).await;
     recv_matching(&mut screen, |v| {
-        v["type"] == "scores" && score_of(v, p1) == 20 && score_of(v, p2) == -10
+        v["type"] == "scores" && score_of(v, p1) == 60 && score_of(v, p2) == 40
     })
     .await;
 

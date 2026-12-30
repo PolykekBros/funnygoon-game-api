@@ -300,6 +300,12 @@ impl RoomRuntime {
 
     async fn adjust_score(&mut self, id: Uuid, delta: i32) {
         self.apply_score(id, delta);
+        if let (Some(engine), Some(player)) = (&self.engine, self.players.get(&id))
+            && let Err(e) = engine.on_score_changed(&id.to_string(), player.score)
+        {
+            self.lua_error(e);
+        }
+        self.drain();
     }
 
     async fn kick(&mut self, id: Uuid) {

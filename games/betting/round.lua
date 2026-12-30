@@ -1,199 +1,89 @@
--- «Ставки / Лудомания» (Betting).
--- Фазы: choice -> stake -> results.
---   choice:  бинарный вопрос (ButtonGrid, например «Мандарины» / «Конфеты»).
---   stake:   BettingControl — сколько очков поставить + прогноз числа 0..N.
---   results: ведущий вводит реальное количество; ближайшие прогнозы среди
---            угадавших сторону делят банк проигравших (ничья — банк делится).
---
--- config: question, options = { {id, label}, {id, label} }, max_number,
---         min_stake. Таймеров нет: все переходы делает ведущий кнопками.
---
--- Итоги (stake): ведущий жмёт «Победило: <сторона>» (host_action "side:<id>"),
--- получает TextInput и вводит реальное число (host_action "resolve",
--- payload = { text = "<число>" }). Прямой resolve с { number, side } тоже
--- поддерживается (тесты, старые клиенты).
-
 local cfg = config or {}
-local MAX_NUMBER = cfg.max_number or 20
-local MIN_STAKE = cfg.min_stake or 10
-local WINNER_BONUS = (cfg.scoring or {}).winner_bonus or 0
-
-local question = cfg.question or "Что съедят быстрее: мандарины или конфеты?"
-local options = cfg.options or {
-    { id = "a", label = "Мандарины" },
-    { id = "b", label = "Конфеты" },
-}
-
-local phase = "choice"
-local choices = {}   -- player_id -> option id
-local bets = {}      -- player_id -> { stake = n, guess = n }
-local scores = {}    -- player_id -> текущий счёт (из ростера)
-local pending_side = nil -- выбранная ведущим победившая сторона (ждём число)
-
-local function host_buttons(buttons)
-    render_host({ type = "button_grid", buttons = buttons })
+local LIMIT = 1000000000
+local function whole(value, max)
+    local n = tonumber(value)
+    if n and n >= 0 and n <= max and n % 1 == 0 then return math.floor(n) end
 end
-
-local function player_name(id)
-    for _, p in ipairs(players) do
-        if p.id == id then return p.name end
-    end
-    return id
+local min_stake = math.max(1, whole(cfg.min_stake, LIMIT) or 10)
+local bonus = whole((cfg.scoring or {}).winner_bonus, LIMIT) or 0
+local question, actual
+local phase, bets, scores = "bet", {}, {}
+local function ballot(id, error_text)
+    render_player(id, { type = "betting_control", prompt = question, min = min_stake,
+        max = scores[id], bank = scores[id], max_number = LIMIT, error = error_text })
 end
-
-local function option_label(id)
-    for _, o in ipairs(options) do
-        if o.id == id then return o.label end
-    end
-    return id
-end
-
-local function begin_stake()
-    phase = "stake"
-    bets = {}
-    render_screen({ type = "text_display", title = "Делайте ставки!", text = question })
-    host_buttons({
-        { id = "side:a", label = "Победило: " .. option_label("a") },
-        { id = "side:b", label = "Победило: " .. option_label("b") },
-    })
-    for _, p in ipairs(players) do
-        local bank = scores[p.id] or 0
-        local max_stake = math.max(MIN_STAKE, bank)
-        render_player(p.id, {
-            type = "betting_control",
-            min = MIN_STAKE,
-            max = max_stake,
-            bank = bank,
-            max_number = MAX_NUMBER,
-            prompt = "Ставка и прогноз числа (0.." .. MAX_NUMBER .. ")",
-        })
-    end
-end
-
--- Ведущий вводит реальное число и правильную сторону: payload = { number, side }.
-local function resolve(payload)
-    phase = "results"
-    local actual = tonumber(payload.number) or 0
-    local side = payload.side
-
-    -- Банк: суммы ставок всех, кто поставил (не больше их счёта).
-    local bank = 0
-    local eligible = {}   -- угадавшие сторону
-    for pid, b in pairs(bets) do
-        local stake = math.min(b.stake, math.max(scores[pid] or 0, MIN_STAKE))
-        bank = bank + stake
-        if side == nil or choices[pid] == side then
-            eligible[#eligible + 1] = { pid = pid, guess = b.guess, stake = stake }
-        end
-    end
-
+local function remote()
     local lines = {}
-    if #eligible == 0 or bank == 0 then
-        lines[1] = "Никто не угадал сторону — банк сгорает!"
-        -- Проигравшие всё равно теряют ставки.
-        for pid, b in pairs(bets) do
-            local stake = math.min(b.stake, math.max(scores[pid] or 0, MIN_STAKE))
-            add_score(pid, -stake)
-        end
-    else
-        -- Ближайший прогноз (минимальная разница |guess - actual|).
-        local best = nil
-        for _, e in ipairs(eligible) do
-            local d = math.abs(e.guess - actual)
-            if best == nil or d < best then best = d end
-        end
-        local winners = {}
-        for _, e in ipairs(eligible) do
-            if math.abs(e.guess - actual) == best then winners[#winners + 1] = e end
-        end
-        -- Ничья: банк делится поровну (остаток — первому в списке).
-        local share = math.floor(bank / #winners)
-        local remainder = bank - share * #winners
-        local won = {}
-        for i, w in ipairs(winners) do
-            local amount = share + (i == 1 and remainder or 0) + WINNER_BONUS
-            won[w.pid] = amount
-        end
-        -- Проигравшие теряют ставку; победители получают долю банка.
-        for pid, b in pairs(bets) do
-            local stake = math.min(b.stake, math.max(scores[pid] or 0, MIN_STAKE))
-            if won[pid] then
-                add_score(pid, won[pid])
-                lines[#lines + 1] = player_name(pid) .. " выигрывает " .. won[pid] .. " (прогноз " .. b.guess .. ")"
-            else
-                add_score(pid, -stake)
-                lines[#lines + 1] = player_name(pid) .. " теряет " .. stake
-            end
-        end
-        table.insert(lines, 1, "Реальное число: " .. actual .. (side and (" · сторона: " .. option_label(side)) or ""))
+    for _, p in ipairs(players) do
+        local b = bets[p.id]
+        lines[#lines + 1] = p.name .. (b and (": ответ " .. b.guess .. ", ставка " .. b.stake) or ": не ответил(а)")
     end
-
-    render_screen({ type = "text_display", title = "Итоги ставок", text = table.concat(lines, "\n") })
-    render_player("*", { type = "text_display", title = "Итоги на экране!", text = "Реальное число: " .. actual })
-    host_buttons({ { id = "finish", label = "Завершить раунд" } })
+    render_host({ type = "button_grid", title = question, text = table.concat(lines, "\n"),
+        buttons = { { id = "resolve", label = "Подвести итоги" } } })
 end
-
 function on_start()
-    phase = "choice"
-    choices = {}
-    bets = {}
-    scores = {}
-    for _, p in ipairs(players) do scores[p.id] = p.score or 0 end
-
+    local item = questions and #questions > 0 and questions[math.random(#questions)]
+    question = (item and item.text) or "Сколько секунд длится последний час уходящего года?"
+    actual = (item and whole(item.answer, LIMIT)) or 3600
+    if type(cfg.question) == "string" and whole(cfg.answer, LIMIT) then
+        question, actual = cfg.question, whole(cfg.answer, LIMIT)
+    end
     render_screen({ type = "text_display", title = "Ставки", text = question })
-    host_buttons({ { id = "stake", label = "Перейти к ставкам" } })
-    render_player("*", { type = "button_grid", buttons = options })
+    for _, p in ipairs(players) do
+        scores[p.id] = math.max(0, p.score or 0)
+        ballot(p.id)
+    end
+    remote()
 end
-
-function on_player_action(player_id, payload)
-    if phase == "choice" and payload.choice then
-        for _, o in ipairs(options) do
-            if o.id == payload.choice then
-                choices[player_id] = payload.choice
-                render_player(player_id, { type = "text_display", title = "Выбор принят!", text = option_label(payload.choice) })
-            end
-        end
-    elseif phase == "stake" and payload.stake and payload.guess then
-        local bank = scores[player_id] or 0
-        local stake = math.floor(tonumber(payload.stake) or 0)
-        local guess = math.floor(tonumber(payload.guess) or -1)
-        stake = math.max(MIN_STAKE, math.min(stake, math.max(bank, MIN_STAKE)))
-        if guess >= 0 and guess <= MAX_NUMBER then
-            bets[player_id] = { stake = stake, guess = guess }
-            render_player(player_id, { type = "text_display", title = "Ставка принята!", text = "Ставка: " .. stake .. " · прогноз: " .. guess })
+function on_score_changed(id, score)
+    if phase ~= "bet" or scores[id] == nil then return end
+    scores[id] = math.max(0, score)
+    local b = bets[id]
+    if b and b.stake <= scores[id] then return end
+    if b then bets[id] = nil; remote() end
+    ballot(id, b and "Баланс уменьшился. Сделайте новую ставку." or nil)
+end
+function on_player_action(id, payload)
+    if phase ~= "bet" or scores[id] == nil or bets[id] then return end
+    local guess, stake = whole(payload.guess, LIMIT), whole(payload.stake, scores[id])
+    if not guess or not stake or stake < min_stake then
+        ballot(id, "Проверьте ответ и сумму ставки."); return
+    end
+    bets[id] = { guess = guess, stake = stake }
+    render_player(id, { type = "text_display", title = "Ставка принята!", text = "Ответ: " .. guess .. " · ставка: " .. stake })
+    remote()
+end
+local function resolve()
+    phase = "results"
+    local best, bank, winners, won = math.huge, 0, {}, {}
+    for _, p in ipairs(players) do
+        local b = bets[p.id]
+        if b then
+            bank = bank + b.stake
+            local distance = math.abs(b.guess - actual)
+            if distance < best then best, winners = distance, {} end
+            if distance == best then winners[#winners + 1] = p.id end
         end
     end
-end
-
-function on_host_action(action, payload)
-    if action == "stake" and phase == "choice" then
-        begin_stake()
-    elseif action:sub(1, 5) == "side:" and phase == "stake" then
-        -- Ведущий выбрал победившую сторону; теперь ждём реальное число.
-        pending_side = action:sub(6)
-        render_host({
-            type = "text_input",
-            prompt = "Реальное число (0.." .. MAX_NUMBER .. "), победил(а): " .. option_label(pending_side),
-            max_length = 3,
-        })
-    elseif action == "resolve" and phase == "stake" then
-        -- payload = { number, side } (прямой вызов) или { text = "<число>" }
-        -- (TextInput после выбора стороны «side:<id>»).
-        local p = payload or {}
-        local side = p.side or pending_side
-        local number = p.number
-        if number == nil and p.text ~= nil then number = tonumber(p.text) end
-        if side and number then
-            resolve({ number = number, side = side })
-        else
-            render_host({
-                type = "text_input",
-                prompt = "Введите число 0.." .. MAX_NUMBER .. (side and (" (победил(а): " .. option_label(side) .. ")") or ""),
-                max_length = 3,
-            })
-        end
-    elseif action == "finish" and phase == "results" then
-        finish_round()
+    local lines = { "Правильный ответ: " .. actual }
+    if #winners == 0 then lines[#lines + 1] = "Нет ставок." end
+    for i, id in ipairs(winners) do
+        won[id] = math.floor(bank / #winners) + (i <= bank % #winners and 1 or 0) + bonus
     end
+    for _, p in ipairs(players) do
+        local b = bets[p.id]
+        if b then
+            local delta = (won[p.id] or 0) - b.stake
+            add_score(p.id, delta)
+            lines[#lines + 1] = p.name .. ": " .. b.guess .. " · " .. string.format("%+d", delta)
+        end
+    end
+    local text = table.concat(lines, "\n")
+    render_screen({ type = "text_display", title = "Итоги ставок", text = text })
+    render_player("*", { type = "text_display", title = "Итоги ставок", text = text })
+    render_host({ type = "button_grid", title = "Итоги ставок", text = text, buttons = { { id = "finish", label = "Завершить раунд" } } })
 end
-
+function on_host_action(action)
+    if action == "resolve" and phase == "bet" then resolve()
+    elseif action == "finish" and phase == "results" then finish_round() end
+end

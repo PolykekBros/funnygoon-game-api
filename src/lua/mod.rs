@@ -170,6 +170,10 @@ impl RoundEngine {
         self.call_hook("on_start", ())
     }
 
+    pub fn on_score_changed(&self, player_id: &str, score: i32) -> LuaResult<()> {
+        self.call_hook("on_score_changed", (player_id, score))
+    }
+
     pub fn on_player_action(&self, player_id: &str, payload: serde_json::Value) -> LuaResult<()> {
         let payload = json_to_lua(&self.lua, &payload)?;
         self.call_hook("on_player_action", (player_id, payload))

@@ -75,7 +75,7 @@ scores persisted). Between rounds the server broadcasts a `scores` leaderboard.
 | `text_display`   | Title / text / card              | `title`, `text`                     |
 | `text_input`     | Text entry + submit              | `prompt`, `max_length`              |
 | `button_grid`    | Choice / voting buttons          | `title?`, `buttons: [{ id, label }]` |
-| `betting_control`| Stake slider + number guess      | `min`, `max`, `bank`                |
+| `betting_control`| Numeric answer and stake inputs  | `min`, `max`, `bank`, `max_number`, `prompt`, `error?` |
 | `player_list`    | Avatars + statuses               | `players: [{ id, name, emoji, is_active }]` |
 | `leaderboard`    | Ranked scores                    | `scores: [{ player_id, name, score }]` |
 
@@ -114,7 +114,8 @@ sandboxed — `os`, `io`, `package`,
 |--------------------|------------------------------------------|-------------------------------------------------|
 | `funniest_answer`  | `{text}` (input), `{choice: owner_id}` (vote, no self-votes) | `show` (all answers at once, anonymously), `vote`, `end_vote`, `finish` |
 | `guess_the_answer` | `{text}` (input), `{choice: "opt:<n>"}` (guess; answer's owner excluded) | `show`, `reveal`, `award:<player_id>`, `next`, `finish` |
-| `betting`          | `{choice: "a"\|"b"}`, `{stake, guess}`   | `stake`, `side:<id>` → number input, `resolve` (`{number, side}` or `{text}`), `finish` |
+| `betting`          | `{stake, guess}` (integers) | `resolve`, `finish` |
+| `new_year_challenge` | `{choice: player_id}` | `vote`, `end_vote`, `award` or `skip`, `finish` |
 | `truth_or_lie`     | `{choice: "truth"\|"lie"}` (storyteller excluded) | `vote`, `truth`, `lie`, `plus:<pid>`, `minus:<pid>`, `next`, `finish` |
 | `word_blitz`       | — (phones idle)                          | `out:<player_id>`, `finish`                     |
 

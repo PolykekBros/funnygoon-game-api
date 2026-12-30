@@ -337,15 +337,8 @@ fn ping_pong_uses_configured_points() {
     assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), 25)]);
 }
 
-/// Drive betting to the stake phase with the given choices.
-fn betting_at_stake(e: &RoundEngine, choices: &[(&str, &str)]) {
+fn betting_at_stake(e: &RoundEngine, _choices: &[(&str, &str)]) {
     e.on_start().unwrap();
-    e.drain_commands();
-    for (pid, side) in choices {
-        e.on_player_action(pid, json!({"choice": side})).unwrap();
-        e.drain_commands();
-    }
-    e.on_host_action("stake", json!({})).unwrap();
     e.drain_commands();
 }
 
@@ -360,7 +353,7 @@ fn betting_closest_guess_wins_bank() {
     let e = load_with_scores(
         "betting",
         &[("p1", 500), ("p2", 500), ("p3", 500)],
-        json!({"scoring": {"winner_bonus": 40}}),
+        json!({"question":"Test", "answer":10,"scoring": {"winner_bonus": 40}}),
     );
     betting_at_stake(&e, &[("p1", "a"), ("p2", "a"), ("p3", "b")]);
 
@@ -369,7 +362,7 @@ fn betting_closest_guess_wins_bank() {
         .unwrap();
     e.on_player_action("p2", json!({"stake": 100, "guess": 12}))
         .unwrap();
-    e.on_player_action("p3", json!({"stake": 100, "guess": 10}))
+    e.on_player_action("p3", json!({"stake": 100, "guess": 15}))
         .unwrap();
     e.drain_commands();
 
@@ -378,7 +371,7 @@ fn betting_closest_guess_wins_bank() {
         .unwrap();
     assert_eq!(
         sorted_scores(&e.drain_commands()),
-        vec![("p1".into(), 340), ("p2".into(), -100), ("p3".into(), -100)]
+        vec![("p1".into(), 240), ("p2".into(), -100), ("p3".into(), -100)]
     );
     e.on_host_action("finish", json!({})).unwrap();
     assert!(has_finish(&e.drain_commands()));
@@ -389,14 +382,14 @@ fn betting_tie_splits_bank() {
     let e = load_with_scores(
         "betting",
         &[("p1", 500), ("p2", 500), ("p3", 500)],
-        json!({}),
+        json!({"question":"Test", "answer":10}),
     );
     betting_at_stake(&e, &[("p1", "a"), ("p2", "a"), ("p3", "b")]);
     e.on_player_action("p1", json!({"stake": 100, "guess": 9}))
         .unwrap();
     e.on_player_action("p2", json!({"stake": 100, "guess": 11}))
         .unwrap();
-    e.on_player_action("p3", json!({"stake": 100, "guess": 10}))
+    e.on_player_action("p3", json!({"stake": 100, "guess": 15}))
         .unwrap();
     e.drain_commands();
 
@@ -405,13 +398,17 @@ fn betting_tie_splits_bank() {
         .unwrap();
     assert_eq!(
         sorted_scores(&e.drain_commands()),
-        vec![("p1".into(), 150), ("p2".into(), 150), ("p3".into(), -100)]
+        vec![("p1".into(), 50), ("p2".into(), 50), ("p3".into(), -100)]
     );
 }
 
 #[test]
-fn betting_no_correct_side_burns_bank() {
-    let e = load_with_scores("betting", &[("p1", 500), ("p2", 500)], json!({}));
+fn betting_nearest_wins_without_exact_answer() {
+    let e = load_with_scores(
+        "betting",
+        &[("p1", 500), ("p2", 500)],
+        json!({"question":"Test", "answer":4}),
+    );
     betting_at_stake(&e, &[("p1", "b"), ("p2", "b")]);
     e.on_player_action("p1", json!({"stake": 50, "guess": 5}))
         .unwrap();
@@ -422,23 +419,34 @@ fn betting_no_correct_side_burns_bank() {
         .unwrap();
     assert_eq!(
         sorted_scores(&e.drain_commands()),
-        vec![("p1".into(), -50), ("p2".into(), -70)]
+        vec![("p1".into(), 70), ("p2".into(), -70)]
     );
 }
 
 #[test]
-fn betting_stake_is_clamped_to_bank() {
-    let e = load_with_scores("betting", &[("p1", 30), ("p2", 500)], json!({}));
+fn betting_stake_requires_current_balance() {
+    let e = load_with_scores(
+        "betting",
+        &[("p1", 0), ("p2", 500)],
+        json!({"question":"Test", "answer":10}),
+    );
     betting_at_stake(&e, &[("p1", "a"), ("p2", "b")]);
     // p1 tries to stake 1000 with only 30 points -> clamped to 30.
     e.on_player_action("p1", json!({"stake": 1000, "guess": 10}))
         .unwrap();
     let cmds = e.drain_commands();
-    let confirm = player_views(&cmds, "p1").last().unwrap()["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(confirm.contains("Ставка: 30"), "got: {confirm}");
+    assert_eq!(player_views(&cmds, "p1")[0]["type"], "betting_control");
+    e.on_score_changed("p1", 30).unwrap();
+    assert_eq!(player_views(&e.drain_commands(), "p1")[0]["bank"], 30);
+    e.on_player_action("p1", json!({"stake":30,"guess":10}))
+        .unwrap();
+    let cmds = e.drain_commands();
+    assert!(
+        host_views(&cmds)[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("ответ 10, ставка 30")
+    );
     e.on_player_action("p2", json!({"stake": 100, "guess": 12}))
         .unwrap();
     e.drain_commands();
@@ -447,7 +455,7 @@ fn betting_stake_is_clamped_to_bank() {
         .unwrap();
     assert_eq!(
         sorted_scores(&e.drain_commands()),
-        vec![("p1".into(), 130), ("p2".into(), -100)]
+        vec![("p1".into(), 100), ("p2".into(), -100)]
     );
 }
 
@@ -461,8 +469,12 @@ fn host_views(cmds: &[LuaCommand]) -> Vec<Value> {
 }
 
 #[test]
-fn betting_side_buttons_then_number_input() {
-    let e = load_with_scores("betting", &[("p1", 500), ("p2", 500)], json!({}));
+fn betting_host_resolves_prepared_answer() {
+    let e = load_with_scores(
+        "betting",
+        &[("p1", 500), ("p2", 500)],
+        json!({"question":"Test", "answer":10}),
+    );
     betting_at_stake(&e, &[("p1", "a"), ("p2", "b")]);
     e.on_player_action("p1", json!({"stake": 100, "guess": 10}))
         .unwrap();
@@ -471,30 +483,51 @@ fn betting_side_buttons_then_number_input() {
     e.drain_commands();
 
     // Host picks the winning side -> gets a number input prompt.
-    e.on_host_action("side:a", json!({})).unwrap();
-    let views = host_views(&e.drain_commands());
-    let input = views.last().unwrap();
-    assert_eq!(input["type"], "text_input");
-    assert!(input["prompt"].as_str().unwrap().contains("Мандарины"));
 
     // Host types the actual number as text -> resolve with the pending side.
     // Bank = 200 (both stakes); p1 guessed exactly right and takes it all.
     e.on_host_action("resolve", json!({"text": "10"})).unwrap();
     assert_eq!(
         sorted_scores(&e.drain_commands()),
-        vec![("p1".into(), 200), ("p2".into(), -100)]
+        vec![("p1".into(), 100), ("p2".into(), -100)]
     );
 }
 
 #[test]
-fn betting_resolve_without_side_reprompts() {
+fn betting_resolve_without_bets_finishes() {
     let e = load_with_scores("betting", &[("p1", 500)], json!({}));
     betting_at_stake(&e, &[("p1", "a")]);
     // No side chosen yet: resolve with only a number must not settle the round.
     e.on_host_action("resolve", json!({"number": 10})).unwrap();
     let cmds = e.drain_commands();
     assert!(score_cmds(&cmds).is_empty());
-    assert_eq!(host_views(&cmds).last().unwrap()["type"], "text_input");
+    assert_eq!(
+        host_views(&cmds).last().unwrap()["buttons"][0]["id"],
+        "finish"
+    );
+}
+
+#[test]
+fn challenge_vote_and_host_award() {
+    let e = load(
+        "new_year_challenge",
+        &["p1", "p2"],
+        json!({"scoring":{"per_challenge":75}}),
+    );
+    e.on_start().unwrap();
+    assert_eq!(
+        screen_views(&e.drain_commands())[0]["image_url"],
+        "builtin:snowman"
+    );
+    e.on_host_action("vote", json!({})).unwrap();
+    e.drain_commands();
+    e.on_player_action("p1", json!({"choice":"p2"})).unwrap();
+    e.on_player_action("p2", json!({"choice":"p2"})).unwrap();
+    e.on_host_action("end_vote", json!({})).unwrap();
+    assert!(score_cmds(&e.drain_commands()).is_empty());
+    e.on_host_action("award", json!({})).unwrap();
+    e.on_host_action("award", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p2".into(), 75)]);
 }
 
 #[test]

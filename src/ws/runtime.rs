@@ -121,6 +121,9 @@ impl RoomRuntime {
             RoomCommand::PrevRound => {
                 self.prev_round();
             }
+            RoomCommand::JumpRound { index } => {
+                self.jump_round(index);
+            }
             RoomCommand::Snapshot { role, player_id } => {
                 self.send_snapshot(role, player_id);
             }
@@ -277,6 +280,29 @@ impl RoomRuntime {
         for (id, saved) in snapshot {
             if let Some(p) = self.players.get_mut(id) {
                 p.score = saved.score;
+            }
+        }
+        self.round_start_scores.truncate(target);
+        self.engine = None;
+        self.clear_views();
+        self.round_index = target;
+        for id in self.players.keys().copied().collect::<Vec<_>>() {
+            self.persist_player(id);
+        }
+        self.broadcast(Outgoing::all(self.scores_msg()));
+        self.start_round();
+    }
+
+    fn jump_round(&mut self, target: usize) {
+        if target >= self.playlist.len() {
+            return;
+        }
+        let Some(snapshot) = self.round_start_scores.get(target) else {
+            return;
+        };
+        for (id, saved) in snapshot {
+            if let Some(player) = self.players.get_mut(id) {
+                player.score = saved.score;
             }
         }
         self.round_start_scores.truncate(target);

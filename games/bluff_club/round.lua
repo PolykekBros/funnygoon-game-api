@@ -56,7 +56,9 @@ function on_player_action(id, payload)
     if phase == "input" and payload.text and payload.text ~= "" then
         answers[id] = payload.text
         render_player(id, { type = "text_display", title = "Вариант принят", text = "Ждём раскрытия." })
-        render_host({ type = "text_display", title = "Ответы", text = "Отправили: " .. tostring((function() local n=0 for _ in pairs(answers) do n=n+1 end return n end)()) .. " из " .. #players })
+        render_host({ type = "button_grid", title = "Ответы: " .. tostring((function() local n=0 for _ in pairs(answers) do n=n+1 end return n end)()) .. " из " .. #players, buttons = {
+            { id = "reveal", label = "Показать варианты" },
+        } })
     elseif phase == "vote" and type(payload.choice) == "string" and not votes[id] then
         votes[id] = payload.choice
         render_player(id, { type = "text_display", title = "Голос принят", text = "Ждём остальных." })

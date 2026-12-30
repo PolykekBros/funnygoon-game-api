@@ -206,6 +206,13 @@ async fn handle_client_message(
             // Never forwarded to Lua, so round scripts can't shadow it.
             let cmd = if action == "prev_round" {
                 RoomCommand::PrevRound
+            } else if action == "jump_round" {
+                match payload.get("index").and_then(|value| value.as_u64()) {
+                    Some(index) => RoomCommand::JumpRound {
+                        index: index as usize,
+                    },
+                    None => return,
+                }
             } else {
                 RoomCommand::HostAction { action, payload }
             };

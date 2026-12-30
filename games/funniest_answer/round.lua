@@ -41,7 +41,9 @@ end
 local function begin_reveal()
     phase = "reveal"
     render_player("*", { type = "text_display", title = "Смотрим ответы", text = "Все ответы на большом экране" })
-    host_buttons({ { id = "vote", label = "Начать голосование" } })
+    render_host({ type = "button_grid", title = "Все ответы показаны", buttons = {
+        { id = "vote", label = "Начать голосование" },
+    } })
     render_answers("Ответы игроков")
 end
 
@@ -102,7 +104,9 @@ function on_player_action(player_id, payload)
         local status = "Ответов: " .. #order .. " из " .. total
         if #order == total then status = "Все отправили свои ответы!" end
         render_screen({ type = "text_display", title = "Самый смешной ответ", text = status })
-        render_host({ type = "text_display", title = "Статус ответов", text = status })
+        render_host({ type = "button_grid", title = status, buttons = {
+            { id = "show", label = "Показать ответы" },
+        } })
     elseif phase == "vote" and payload.choice then
         -- Нельзя голосовать за себя или за несуществующий ответ.
         if not votes[player_id] and payload.choice ~= player_id and answers[payload.choice] then

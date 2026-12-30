@@ -159,6 +159,8 @@ pub enum RoomCommand {
     /// Host steps back: restart the previous round, rolling back the scores
     /// it awarded (snapshot taken when that round first started).
     PrevRound,
+    /// Host jumps to a playlist round, rolling scores back to its snapshot.
+    JumpRound { index: usize },
     /// A (re)connecting client requests a state snapshot.
     Snapshot { role: Role, player_id: Option<Uuid> },
     /// Host ends the game; runtime persists results and stops.

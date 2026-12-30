@@ -37,16 +37,26 @@ pub async fn upload_images(
             ));
         }
         let mime = field.content_type().unwrap_or_default().to_owned();
+        let filename_ext = field
+            .file_name()
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, ext)| ext.to_ascii_lowercase());
         let ext = match mime.as_str() {
             "image/png" => "png",
             "image/jpeg" => "jpg",
             "image/webp" => "webp",
             "image/gif" => "gif",
-            _ => {
-                return Err(ApiError::BadRequest(
-                    "Поддерживаются PNG, JPEG, WebP и GIF".into(),
-                ));
-            }
+            _ => match filename_ext.as_deref() {
+                Some("png") => "png",
+                Some("jpg") | Some("jpeg") => "jpg",
+                Some("webp") => "webp",
+                Some("gif") => "gif",
+                _ => {
+                    return Err(ApiError::BadRequest(
+                        "Поддерживаются PNG, JPEG, WebP и GIF".into(),
+                    ));
+                }
+            },
         };
         let data = field
             .bytes()

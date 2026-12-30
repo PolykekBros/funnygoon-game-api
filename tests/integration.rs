@@ -464,6 +464,10 @@ async fn websocket_guess_the_answer_flow() {
     assert_ne!(in1["view"]["prompt"], in2["view"]["prompt"]);
 
     player_action(&mut ws1, json!({ "text": "ответ1" })).await;
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ответ принят!"
+    })
+    .await;
     player_action(&mut ws2, json!({ "text": "ответ2" })).await;
     recv_matching(&mut ws2, |v| {
         v["type"] == "render" && v["view"]["title"] == "Ответ принят!"
@@ -495,6 +499,11 @@ async fn websocket_guess_the_answer_flow() {
 
     // Reveal auto-awards the correct guesser.
     host_action(&mut host, "reveal", json!({})).await;
+    let scores = recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, p2) == 100
+    })
+    .await;
+    assert_eq!(score_of(&scores, p1), 0);
     let revealed = recv_matching(&mut screen, |v| {
         v["type"] == "render"
             && v["view"]["text"].as_str().unwrap_or("").contains("ответ1")
@@ -510,13 +519,8 @@ async fn websocket_guess_the_answer_flow() {
             .unwrap()
             .contains("Угадали: 1")
     );
-    let scores = recv_matching(&mut screen, |v| {
-        v["type"] == "scores" && score_of(v, p2) == 100
-    })
-    .await;
-    assert_eq!(score_of(&scores, p1), 0);
-
     host_action(&mut host, "next", json!({})).await;
+    host_action(&mut host, "reveal", json!({})).await;
     host_action(&mut host, "next", json!({})).await;
     host_action(&mut host, "finish", json!({})).await;
     recv_matching(&mut screen, |v| {
@@ -575,6 +579,10 @@ async fn websocket_betting_flow() {
     .await;
 
     player_action(&mut ws1, json!({ "stake": 10, "guess": 10 })).await;
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ставка принята!"
+    })
+    .await;
     player_action(&mut ws2, json!({ "stake": 10, "guess": 15 })).await;
     recv_matching(&mut ws2, |v| {
         v["type"] == "render" && v["view"]["title"] == "Ставка принята!"
@@ -583,11 +591,10 @@ async fn websocket_betting_flow() {
 
     host_action(&mut host, "resolve", json!({ "number": 10, "side": "a" })).await;
     // p1 wins the 20-point bank; p2 loses their 10 stake.
-    let scores = recv_matching(&mut screen, |v| {
-        v["type"] == "scores" && score_of(v, p1) == 20
+    recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, p1) == 20 && score_of(v, p2) == -10
     })
     .await;
-    assert_eq!(score_of(&scores, p2), -10);
 
     host_action(&mut host, "finish", json!({})).await;
     recv_matching(&mut screen, |v| {
@@ -1050,7 +1057,7 @@ async fn websocket_prev_round_rolls_back_scores() {
     .await;
     assert_eq!(started["index"], 1);
     assert_eq!(started["total"], 2);
-    assert_eq!(started["title"], "ping_pong");
+    assert_eq!(started["title"], "Пинг-понг");
 
     // Score in round 1, finish it, land in round 2 with the score carried over.
     post(
@@ -1071,16 +1078,15 @@ async fn websocket_prev_round_rolls_back_scores() {
 
     // Going back restarts round 1 and rolls its awards back.
     host_action(&mut host, "prev_round", json!({})).await;
+    recv_matching(&mut screen, |v| {
+        v["type"] == "scores" && score_of(v, &pid) == 0
+    })
+    .await;
     let back = recv_matching(&mut screen, |v| {
         v["type"] == "round" && v["event"] == "started" && v["index"] == 1
     })
     .await;
-    assert_eq!(back["title"], "ping_pong");
-    let scores = recv_matching(&mut screen, |v| {
-        v["type"] == "scores" && score_of(v, &pid) == 0
-    })
-    .await;
-    assert_eq!(score_of(&scores, &pid), 0);
+    assert_eq!(back["title"], "Пинг-понг");
     // The player is back on the fresh round's controller.
     recv_matching(&mut ws1, |v| {
         v["type"] == "render" && v["view"]["type"] == "button_grid"

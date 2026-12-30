@@ -1,0 +1,7 @@
+{
+  "module": "ping_pong",
+  "title": "Пинг-понг",
+  "scoring": {
+    "per_ping": 10
+  }
+}

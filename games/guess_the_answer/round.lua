@@ -42,6 +42,8 @@ local function award_buttons()
     local buttons = {}
     if not revealed then
         buttons[#buttons + 1] = { id = "reveal", label = "Открыть ответ" }
+    else
+        buttons[#buttons + 1] = { id = "next", label = "Следующий игрок" }
     end
     for _, p in ipairs(players) do
         local owner = order[show_idx]
@@ -50,7 +52,6 @@ local function award_buttons()
             buttons[#buttons + 1] = { id = "award:" .. p.id, label = p.name .. mark }
         end
     end
-    buttons[#buttons + 1] = { id = "next", label = "Следующий игрок" }
     host_buttons(buttons)
 end
 
@@ -89,7 +90,7 @@ local function show_current()
         else
             render_player(p.id, {
                 type = "button_grid",
-                title = "Что ответил(а) " .. player_name(owner) .. "?",
+                title = "Что ответил(а) " .. player_name(owner) .. "?\n" .. assignment[owner],
                 buttons = buttons,
             })
         end
@@ -200,7 +201,7 @@ function on_host_action(action, payload)
                 add_score(pid, PER_AWARD)
                 award_buttons()
             end
-        elseif action == "next" then
+        elseif action == "next" and revealed then
             if show_idx < #order then
                 show_idx = show_idx + 1
                 show_current()

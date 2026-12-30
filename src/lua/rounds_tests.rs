@@ -265,7 +265,10 @@ fn guess_the_answer_unique_questions_and_auto_awards() {
     assert!(score_cmds(&e.drain_commands()).is_empty());
 
     // Advance through remaining cards without voting, then finish.
-    for _ in 0..3 {
+    for i in 0..3 {
+        if i > 0 {
+            e.on_host_action("reveal", json!({})).unwrap();
+        }
         e.on_host_action("next", json!({})).unwrap();
         e.drain_commands();
     }
@@ -300,6 +303,15 @@ fn guess_the_answer_requires_options() {
     assert!(has_finish(&e.drain_commands()));
 }
 
+#[test]
+fn ping_pong_uses_configured_points() {
+    let e = load("ping_pong", &["p1"], json!({"scoring": {"per_ping": 25}}));
+    e.on_start().unwrap();
+    e.drain_commands();
+    e.on_player_action("p1", json!({"choice": "ping"})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), 25)]);
+}
+
 /// Drive betting to the stake phase with the given choices.
 fn betting_at_stake(e: &RoundEngine, choices: &[(&str, &str)]) {
     e.on_start().unwrap();
@@ -323,7 +335,7 @@ fn betting_closest_guess_wins_bank() {
     let e = load_with_scores(
         "betting",
         &[("p1", 500), ("p2", 500), ("p3", 500)],
-        json!({}),
+        json!({"scoring": {"winner_bonus": 40}}),
     );
     betting_at_stake(&e, &[("p1", "a"), ("p2", "a"), ("p3", "b")]);
 
@@ -336,12 +348,12 @@ fn betting_closest_guess_wins_bank() {
         .unwrap();
     e.drain_commands();
 
-    // Actual = 10, side a -> p1 wins the whole bank of 300; p2, p3 lose stakes.
+    // Actual = 10, side a -> p1 wins the bank of 300 plus 40 bonus points.
     e.on_host_action("resolve", json!({"number": 10, "side": "a"}))
         .unwrap();
     assert_eq!(
         sorted_scores(&e.drain_commands()),
-        vec![("p1".into(), 300), ("p2".into(), -100), ("p3".into(), -100)]
+        vec![("p1".into(), 340), ("p2".into(), -100), ("p3".into(), -100)]
     );
     e.on_host_action("finish", json!({})).unwrap();
     assert!(has_finish(&e.drain_commands()));

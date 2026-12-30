@@ -19,5 +19,8 @@
     }
   ],
   "max_number": 20,
-  "min_stake": 10
+  "min_stake": 10,
+  "scoring": {
+    "winner_bonus": 0
+  }
 }

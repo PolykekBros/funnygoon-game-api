@@ -16,6 +16,7 @@
 local cfg = config or {}
 local MAX_NUMBER = cfg.max_number or 20
 local MIN_STAKE = cfg.min_stake or 10
+local WINNER_BONUS = (cfg.scoring or {}).winner_bonus or 0
 
 local question = cfg.question or "Что съедят быстрее: мандарины или конфеты?"
 local options = cfg.options or {
@@ -110,7 +111,7 @@ local function resolve(payload)
         local remainder = bank - share * #winners
         local won = {}
         for i, w in ipairs(winners) do
-            local amount = share + (i == 1 and remainder or 0)
+            local amount = share + (i == 1 and remainder or 0) + WINNER_BONUS
             won[w.pid] = amount
         end
         -- Проигравшие теряют ставку; победители получают долю банка.

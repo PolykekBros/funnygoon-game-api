@@ -74,7 +74,7 @@ scores persisted). Between rounds the server broadcasts a `scores` leaderboard.
 |------------------|----------------------------------|-------------------------------------|
 | `text_display`   | Title / text / card              | `title`, `text`                     |
 | `text_input`     | Text entry + submit              | `prompt`, `max_length`              |
-| `button_grid`    | Choice / voting buttons          | `buttons: [{ id, label }]`          |
+| `button_grid`    | Choice / voting buttons          | `title?`, `buttons: [{ id, label }]` |
 | `betting_control`| Stake slider + number guess      | `min`, `max`, `bank`                |
 | `player_list`    | Avatars + statuses               | `players: [{ id, name, emoji, is_active }]` |
 | `leaderboard`    | Ranked scores                    | `scores: [{ player_id, name, score }]` |
@@ -127,6 +127,12 @@ During the guess phase every player except the answer's owner receives a
 `button_grid` of 4 shuffled options (3 host options + the real answer, ids
 `opt:1`…`opt:4`). On `reveal`, players who picked the real answer are awarded
 `scoring.per_award` automatically; `award:<pid>` remains for manual awards.
+The host reveals each answer before moving on.
+
+Per-round rewards are configured under `config.scoring`: `per_vote` (Funniest
+Answer), `per_award` (Guess the Answer), `per_guess` (Truth or Lie),
+`survivor_bonus` (Word Blitz), `winner_bonus` (Betting, added per winner on
+top of the bank share, defaults to zero), and `per_ping` (Ping-Pong).
 
 **Reserved host action.** `host_action` with `action: "prev_round"` is handled
 by the core (never forwarded to Lua): it steps back to the previous round (or

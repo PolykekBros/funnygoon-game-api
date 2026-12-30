@@ -20,6 +20,8 @@ pub enum ApiError {
     RateLimited,
     #[error("database error")]
     Database(#[from] sqlx::Error),
+    #[error("io error")]
+    Io(#[from] std::io::Error),
     #[error("internal error")]
     Internal(#[from] anyhow::Error),
 }
@@ -55,6 +57,14 @@ impl ApiError {
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "database_error",
                     "database error".into(),
+                )
+            }
+            ApiError::Io(e) => {
+                tracing::error!(error = %e, "file operation failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "io_error",
+                    "file operation failed".into(),
                 )
             }
             ApiError::Internal(e) => {

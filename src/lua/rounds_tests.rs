@@ -67,6 +67,35 @@ fn screen_views(cmds: &[LuaCommand]) -> Vec<Value> {
         .collect()
 }
 
+#[test]
+fn challenge_advances_through_image_pool_in_order() {
+    let e = load(
+        "new_year_challenge",
+        &["p1"],
+        json!({"images": ["https://example.test/one.png", "https://example.test/two.png"]}),
+    );
+    e.on_start().unwrap();
+    assert_eq!(
+        screen_views(&e.drain_commands())[0]["image_url"],
+        "https://example.test/one.png"
+    );
+    e.on_host_action("vote", json!({})).unwrap();
+    e.drain_commands();
+    e.on_player_action("p1", json!({"choice":"p1"})).unwrap();
+    e.drain_commands();
+    e.on_host_action("end_vote", json!({})).unwrap();
+    e.drain_commands();
+    e.on_host_action("skip", json!({})).unwrap();
+    e.drain_commands();
+    e.on_host_action("finish", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert_eq!(
+        screen_views(&cmds)[0]["image_url"],
+        "https://example.test/two.png"
+    );
+    assert!(!has_finish(&cmds));
+}
+
 fn player_views(cmds: &[LuaCommand], pid: &str) -> Vec<Value> {
     cmds.iter()
         .filter_map(|c| match c {

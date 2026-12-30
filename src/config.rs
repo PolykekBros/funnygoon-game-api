@@ -6,6 +6,7 @@ pub struct Config {
     pub database_url: String,
     pub bind_addr: String,
     pub games_dir: String,
+    pub uploads_dir: String,
     /// Optional directory of compiled Flutter Web files to serve (SPA fallback
     /// to index.html). When unset or missing, only the API is served.
     pub web_dir: Option<String>,
@@ -25,6 +26,7 @@ impl Config {
             }),
             bind_addr: env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
             games_dir: env::var("GAMES_DIR").unwrap_or_else(|_| "games".into()),
+            uploads_dir: env::var("UPLOADS_DIR").unwrap_or_else(|_| "uploads".into()),
             web_dir: env::var("WEB_DIR").ok().filter(|s| !s.is_empty()),
             bootstrap_host_token: env::var("BOOTSTRAP_HOST_TOKEN")
                 .ok()

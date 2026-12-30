@@ -1,15 +1,20 @@
 local cfg = config or {}
-local image = cfg.image_url or "builtin:snowman"
 local caption = cfg.caption or "Изобразите снеговика с картинки."
+local images = {}
+for _, url in ipairs(cfg.images or {}) do
+    if type(url) == "string" and url ~= "" then images[#images + 1] = url end
+end
+if #images == 0 and cfg.image_url then images = { cfg.image_url } end
+if #images == 0 then images = { "builtin:snowman" } end
 local points = math.floor(math.max(0, math.min(1000000000, tonumber((cfg.scoring or {}).per_challenge) or 100)))
-local phase, votes, candidates, performer = "preview", {}, {}, nil
+local phase, votes, candidates, performer, image_index = "preview", {}, {}, nil, 0
 
 local function controls(...)
     render_host({ type = "button_grid", buttons = { ... } })
 end
 
 local function screen(text)
-    render_screen({ type = "text_display", title = "Новогодний вызов", text = text, image_url = image })
+    render_screen({ type = "text_display", title = "Новогодний вызов " .. image_index .. "/" .. #images, text = text, image_url = images[image_index] })
 end
 
 local function result(text)
@@ -20,6 +25,7 @@ local function result(text)
 end
 
 function on_start()
+    image_index = 1
     for _, p in ipairs(players) do candidates[p.id] = p end
     screen(caption)
     render_player("*", { type = "text_display", title = "Новогодний вызов", text = "Смотрите задание на экране." })
@@ -61,6 +67,13 @@ function on_host_action(action)
         if action == "award" then add_score(performer.id, points) end
         result(performer.name .. (action == "award" and (": +" .. points .. " очков") or ": очки не начислены"))
     elseif action == "finish" and phase == "results" then
-        finish_round()
+        if image_index < #images then
+            image_index = image_index + 1
+            phase, votes, performer = "preview", {}, nil
+            screen(caption)
+            controls({ id = "vote", label = "Начать голосование" })
+        else
+            finish_round()
+        end
     end
 end

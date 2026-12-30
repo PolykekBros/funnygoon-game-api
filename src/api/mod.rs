@@ -2,6 +2,7 @@ pub mod auth;
 pub mod games;
 pub mod hosts;
 pub mod sessions;
+pub mod uploads;
 pub mod ws;
 
 use crate::state::AppState;
@@ -14,6 +15,8 @@ pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(health))
         .route("/metrics", get(metrics))
+        .route("/api/uploads/images", post(uploads::upload_images))
+        .route("/uploads/{name}", get(uploads::get_image))
         // Hosts
         .route("/api/hosts", post(hosts::create_host))
         .route("/api/hosts/me", get(hosts::me))
@@ -66,6 +69,10 @@ pub fn router(state: AppState) -> Router {
         router = router.fallback_service(serve);
         tracing::info!(dir = %dir, "serving web client");
     }
+    router = router.nest_service(
+        "/uploads",
+        tower_http::services::ServeDir::new(&state.config.uploads_dir),
+    );
     router
 }
 

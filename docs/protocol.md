@@ -112,7 +112,7 @@ sandboxed — `os`, `io`, `package`,
 
 | Module             | Player payloads                          | Host actions                                    |
 |--------------------|------------------------------------------|-------------------------------------------------|
-| `funniest_answer`  | `{text}` (input), `{choice: owner_id}` (vote) | `show`, `next`, `vote`, `end_vote`, `finish` |
+| `funniest_answer`  | `{text}` (input), `{choice: owner_id}` (vote, no self-votes) | `show` (all answers at once, anonymously), `vote`, `end_vote`, `finish` |
 | `guess_the_answer` | `{text}` (input), `{choice: "opt:<n>"}` (guess; answer's owner excluded) | `show`, `reveal`, `award:<player_id>`, `next`, `finish` |
 | `betting`          | `{choice: "a"\|"b"}`, `{stake, guess}`   | `stake`, `side:<id>` → number input, `resolve` (`{number, side}` or `{text}`), `finish` |
 | `truth_or_lie`     | `{choice: "truth"\|"lie"}` (storyteller excluded) | `vote`, `truth`, `lie`, `plus:<pid>`, `minus:<pid>`, `next`, `finish` |

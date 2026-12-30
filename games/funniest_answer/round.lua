@@ -1,7 +1,7 @@
 -- «Самый смешной ответ» (Funniest Answer).
 -- Фазы: input -> reveal -> vote -> results.
 --   input:   TV показывает вопрос, игроки вводят ответы (TextInput).
---   reveal:  ведущий кнопкой «Следующий ответ» по очереди открывает карточки.
+--   reveal:  ведущий открывает все ответы одновременно и анонимно.
 --   vote:    игроки голосуют за чужой ответ (ButtonGrid без своего).
 --   results: голоса подсчитаны, очки начислены, ведущий завершает раунд.
 --
@@ -15,7 +15,6 @@ local PER_VOTE = scoring.per_vote or 100
 local phase = "input"
 local answers = {}      -- player_id -> text
 local order = {}        -- порядок раскрытия: список player_id
-local reveal_idx = 0
 local votes = {}        -- voter_id -> answer_owner_id
 
 local function question_text()
@@ -30,35 +29,40 @@ local function host_buttons(buttons)
     render_host({ type = "button_grid", buttons = buttons })
 end
 
-local function player_name(id)
-    for _, p in ipairs(players) do
-        if p.id == id then return p.name end
+local function render_answers(title, counts)
+    local lines = {}
+    for i, owner in ipairs(order) do
+        local suffix = counts and (" — " .. (counts[owner] or 0) .. " гол.") or ""
+        lines[#lines + 1] = i .. ". " .. answers[owner] .. suffix
     end
-    return id
+    render_screen({ type = "text_display", title = title, text = table.concat(lines, "\n\n") })
 end
 
 local function begin_reveal()
     phase = "reveal"
-    reveal_idx = 0
-    render_player("*", { type = "text_display", title = "Смотрим ответы", text = "Ведущий показывает ответы на экране" })
-    host_buttons({ { id = "next", label = "Следующий ответ" } })
-    render_screen({ type = "text_display", title = "Раскрытие ответов", text = "Ведущий, жмите «Следующий ответ»" })
+    render_player("*", { type = "text_display", title = "Смотрим ответы", text = "Все ответы на большом экране" })
+    host_buttons({ { id = "vote", label = "Начать голосование" } })
+    render_answers("Ответы игроков")
 end
 
 local function start_vote()
     phase = "vote"
     votes = {}
-    render_screen({ type = "text_display", title = "Голосование", text = "Выберите самый смешной ответ (за свой голосовать нельзя)" })
+    render_answers("Голосование: выберите самый смешной ответ")
     host_buttons({ { id = "end_vote", label = "Завершить голосование" } })
     -- Каждому игроку — список чужих ответов.
     for _, p in ipairs(players) do
         local options = {}
-        for _, owner in ipairs(order) do
+        for i, owner in ipairs(order) do
             if owner ~= p.id then
-                options[#options + 1] = { id = owner, label = answers[owner] }
+                options[#options + 1] = { id = owner, label = i .. ". " .. answers[owner] }
             end
         end
-        render_player(p.id, { type = "button_grid", buttons = options })
+        if #options == 0 then
+            render_player(p.id, { type = "text_display", title = "Нет вариантов для голосования", text = "За свой ответ голосовать нельзя." })
+        else
+            render_player(p.id, { type = "button_grid", title = "Выберите самый смешной ответ", buttons = options })
+        end
     end
 end
 
@@ -68,13 +72,11 @@ local function tally()
     for _, owner in pairs(votes) do
         counts[owner] = (counts[owner] or 0) + 1
     end
-    local lines = {}
     for _, owner in ipairs(order) do
         local n = counts[owner] or 0
         if n > 0 then add_score(owner, n * PER_VOTE) end
-        lines[#lines + 1] = player_name(owner) .. ": " .. answers[owner] .. " — " .. n .. " гол."
     end
-    render_screen({ type = "text_display", title = "Итоги голосования", text = table.concat(lines, "\n") })
+    render_answers("Итоги голосования", counts)
     render_player("*", { type = "text_display", title = "Раунд окончен", text = "Смотрите итоги на экране!" })
     host_buttons({ { id = "finish", label = "Завершить раунд" } })
 end
@@ -83,7 +85,6 @@ function on_start()
     phase = "input"
     answers = {}
     order = {}
-    reveal_idx = 0
     votes = {}
     render_screen({ type = "text_display", title = "Самый смешной ответ", text = question_text() })
     host_buttons({ { id = "show", label = "Показать ответы" } })
@@ -100,7 +101,7 @@ function on_player_action(player_id, payload)
         render_screen({ type = "text_display", title = "Самый смешной ответ", text = "Ответов: " .. #order })
     elseif phase == "vote" and payload.choice then
         -- Нельзя голосовать за себя или за несуществующий ответ.
-        if payload.choice ~= player_id and answers[payload.choice] then
+        if not votes[player_id] and payload.choice ~= player_id and answers[payload.choice] then
             votes[player_id] = payload.choice
             render_player(player_id, { type = "text_display", title = "Голос принят!", text = "Ждём остальных…" })
         end
@@ -115,15 +116,6 @@ function on_host_action(action, payload)
             return
         end
         begin_reveal()
-    elseif action == "next" and phase == "reveal" then
-        if reveal_idx < #order then
-            reveal_idx = reveal_idx + 1
-            local owner = order[reveal_idx]
-            render_screen({ type = "text_display", title = player_name(owner), text = answers[owner] })
-            if reveal_idx == #order then
-                host_buttons({ { id = "vote", label = "Начать голосование" } })
-            end
-        end
     elseif action == "vote" and phase == "reveal" then
         start_vote()
     elseif action == "end_vote" and phase == "vote" then

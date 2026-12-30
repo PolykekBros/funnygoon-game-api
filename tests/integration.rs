@@ -371,6 +371,10 @@ async fn websocket_funniest_answer_flow() {
     assert_eq!(render["view"]["text"], "Тестовый вопрос?");
 
     player_action(&mut ws1, json!({ "text": "шутка1" })).await;
+    recv_matching(&mut ws1, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ответ принят!"
+    })
+    .await;
     player_action(&mut ws2, json!({ "text": "шутка2" })).await;
     recv_matching(&mut ws2, |v| {
         v["type"] == "render" && v["view"]["title"] == "Ответ принят!"
@@ -378,8 +382,11 @@ async fn websocket_funniest_answer_flow() {
     .await;
 
     host_action(&mut host, "show", json!({})).await;
-    host_action(&mut host, "next", json!({})).await;
-    host_action(&mut host, "next", json!({})).await;
+    let answers = recv_matching(&mut screen, |v| {
+        v["type"] == "render" && v["view"]["title"] == "Ответы игроков"
+    })
+    .await;
+    assert_eq!(answers["view"]["text"], "1. шутка1\n\n2. шутка2");
     host_action(&mut host, "vote", json!({})).await;
 
     // p1 must not see their own answer among voting options.

@@ -42,11 +42,15 @@ end
 local function award_buttons(extra)
     local buttons = {}
     for _, b in ipairs(extra or {}) do buttons[#buttons + 1] = b end
+    if story_idx < #queue then
+        buttons[#buttons + 1] = { id = "next", label = "Следующий рассказчик" }
+    else
+        buttons[#buttons + 1] = { id = "next", label = "К итогам раунда" }
+    end
     for _, p in ipairs(players) do
         buttons[#buttons + 1] = { id = "plus:" .. p.id, label = p.name .. " +" .. PER_GUESS }
         buttons[#buttons + 1] = { id = "minus:" .. p.id, label = p.name .. " −" .. PER_GUESS }
     end
-    buttons[#buttons + 1] = { id = "next", label = "Следующий рассказчик" }
     host_buttons(buttons)
 end
 

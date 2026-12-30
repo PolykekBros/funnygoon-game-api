@@ -93,14 +93,12 @@ fn funniest_answer_full_flow() {
         e.drain_commands();
     }
 
-    // Host reveals answers one by one.
+    // A single host action displays all answers without author names.
     e.on_host_action("show", json!({})).unwrap();
-    e.drain_commands();
-    for expected in ["шутка1", "шутка2", "шутка3"] {
-        e.on_host_action("next", json!({})).unwrap();
-        let cmds = e.drain_commands();
-        assert!(matches!(&cmds[0], LuaCommand::RenderScreen(v) if v["text"] == expected));
-    }
+    let cmds = e.drain_commands();
+    let display = &screen_views(&cmds)[0];
+    assert_eq!(display["text"], "1. шутка1\n\n2. шутка2\n\n3. шутка3");
+    assert_eq!(host_views(&cmds)[0]["buttons"][0]["id"], "vote");
 
     // Voting: own answer must be excluded from each player's options.
     e.on_host_action("vote", json!({})).unwrap();
@@ -111,6 +109,8 @@ fn funniest_answer_full_flow() {
         .clone();
     assert_eq!(p1_options.len(), 2);
     assert!(p1_options.iter().all(|b| b["id"] != "p1"));
+    assert_eq!(p1_options[0]["label"], "2. шутка2");
+    assert_eq!(screen_views(&cmds)[0]["text"], display["text"]);
 
     // Self-vote is rejected; votes for others count.
     e.on_player_action("p1", json!({"choice": "p1"})).unwrap();
@@ -125,6 +125,10 @@ fn funniest_answer_full_flow() {
     // End vote: p2 gets 2 votes, p1 gets 1.
     e.on_host_action("end_vote", json!({})).unwrap();
     let cmds = e.drain_commands();
+    assert_eq!(
+        screen_views(&cmds)[0]["text"],
+        "1. шутка1 — 1 гол.\n\n2. шутка2 — 2 гол.\n\n3. шутка3 — 0 гол."
+    );
     let mut scores = score_cmds(&cmds);
     scores.sort();
     assert_eq!(scores, vec![("p1".into(), 100), ("p2".into(), 200)]);
@@ -158,6 +162,27 @@ fn funniest_answer_no_answers_finishes() {
     e.drain_commands();
     e.on_host_action("show", json!({})).unwrap();
     assert!(has_finish(&e.drain_commands()));
+}
+
+#[test]
+fn funniest_answer_one_submission_still_allows_non_authors_to_vote() {
+    let e = load("funniest_answer", &["p1", "p2"], json!({}));
+    e.on_start().unwrap();
+    e.on_player_action("p1", json!({"text": "Единственный ответ"}))
+        .unwrap();
+    e.drain_commands();
+    e.on_host_action("show", json!({})).unwrap();
+    e.drain_commands();
+    e.on_player_action("p2", json!({"text": "Не успел"}))
+        .unwrap();
+    assert!(e.drain_commands().is_empty());
+    e.on_host_action("vote", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert_eq!(player_views(&cmds, "p1")[0]["type"], "text_display");
+    assert_eq!(player_views(&cmds, "p2")[0]["buttons"][0]["id"], "p1");
+    e.on_player_action("p2", json!({"choice": "p1"})).unwrap();
+    e.on_host_action("end_vote", json!({})).unwrap();
+    assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), 100)]);
 }
 
 fn guess_config() -> Value {
@@ -515,6 +540,7 @@ fn truth_or_lie_queue_voting_and_manual_awards() {
     let cmds = e.drain_commands();
     assert_eq!(score_cmds(&cmds), vec![(others[0].to_string(), 50)]);
     assert!(sounds(&cmds).contains(&"reveal".to_string()));
+    assert_eq!(host_views(&cmds)[0]["buttons"][0]["id"], "next");
 
     // Manual +/- awards work in award phase.
     e.on_host_action(&format!("plus:{storyteller}"), json!({}))

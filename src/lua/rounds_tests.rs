@@ -148,7 +148,14 @@ fn funniest_answer_full_flow() {
     // Input phase: everyone answers.
     for (pid, text) in [("p1", "шутка1"), ("p2", "шутка2"), ("p3", "шутка3")] {
         e.on_player_action(pid, json!({"text": text})).unwrap();
-        e.drain_commands();
+        let commands = e.drain_commands();
+        if pid == "p3" {
+            assert!(
+                host_views(&commands)
+                    .iter()
+                    .any(|view| view["title"] == "Все ответы получены")
+            );
+        }
     }
 
     // A single host action displays all answers without author names.
@@ -610,13 +617,10 @@ fn challenge_vote_and_host_award() {
     e.on_player_action("p2", json!({"choice":"p1"})).unwrap();
     e.on_host_action("end_vote", json!({})).unwrap();
     let cmds = e.drain_commands();
-    assert_eq!(
-        cmds.iter().find_map(|command| match command {
-            LuaCommand::RenderHost(view) => Some(view["title"].as_str().unwrap_or_default()),
-            _ => None,
-        }),
-        Some("Отметьте каждого участника")
-    );
+    assert!(cmds.iter().any(|command| match command {
+        LuaCommand::RenderHost(view) => view["title"] == "Отметьте каждого участника",
+        _ => false,
+    }));
     e.on_host_action("award:p1", json!({})).unwrap();
     e.on_host_action("award:p2", json!({})).unwrap();
     assert_eq!(

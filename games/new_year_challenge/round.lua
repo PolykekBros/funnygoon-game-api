@@ -10,6 +10,7 @@ local points = math.floor(math.max(0, math.min(1000000000, tonumber((cfg.scoring
 local participants_per_image = math.max(1, math.floor(tonumber(cfg.participants_per_image) or 1))
 local phase, votes, candidates, performers, image_index = "preview", {}, {}, {}, 0
 local target_count, role_index = 0, 0
+local notified_all_votes = false
 
 local function controls(...)
     render_host({ type = "button_grid", buttons = { ... } })
@@ -39,6 +40,7 @@ end
 
 local function show_role_vote()
     votes = {}
+    notified_all_votes = false
     local buttons = {}
     for _, p in ipairs(players) do
         local selected = false
@@ -66,6 +68,14 @@ function on_player_action(id, payload)
     for _, performer in ipairs(performers) do if performer.id == payload.choice then return end end
     votes[id] = payload.choice
     render_player(id, { type = "text_display", title = "Голос принят!", text = "Ждём итогов голосования." })
+    if not notified_all_votes then
+        local count = 0
+        for _ in pairs(votes) do count = count + 1 end
+        if count == #players then
+            notified_all_votes = true
+            render_host({ type = "text_display", title = "Все голоса получены", text = "Можно подтвердить выбор участника." })
+        end
+    end
 end
 
 function on_host_action(action)
@@ -86,6 +96,7 @@ function on_host_action(action)
         performers[#performers + 1] = winner
         if role_index < target_count then
             role_index = role_index + 1
+            notified_all_votes = false
             show_role_vote()
             return
         end

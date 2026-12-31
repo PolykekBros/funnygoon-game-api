@@ -25,6 +25,7 @@ local revealed = false
 local votes = {}        -- voter_id -> выбранный label
 local show_options = {} -- текущая карточка: индекс варианта -> label
 local awarded = {}      -- [show_idx] -> { player_id = true }
+local notified_all_answers = false
 
 local function host_buttons(buttons)
     render_host({ type = "button_grid", buttons = buttons })
@@ -108,6 +109,7 @@ function on_start()
     order = {}
     show_idx = 0
     awarded = {}
+    notified_all_answers = false
 
     -- Берём только вопросы с тремя вариантами от ведущего; пул перемешивается.
     local pool = {}
@@ -141,6 +143,15 @@ function on_player_action(player_id, payload)
         end
         answers[player_id] = payload.text
         render_player(player_id, { type = "text_display", title = "Ответ принят!", text = "Ждём остальных…" })
+        local received = #order
+        local total = #players
+        render_host({ type = "button_grid", title = "Ответов: " .. received .. " из " .. total, buttons = {
+            { id = "show", label = "Начать показ" },
+        } })
+        if received == total and not notified_all_answers then
+            notified_all_answers = true
+            render_host({ type = "text_display", title = "Все ответы получены", text = "Можно начинать показ." })
+        end
     elseif phase == "guess" and not revealed and payload.choice then
         local owner = order[show_idx]
         if player_id == owner or votes[player_id] then return end

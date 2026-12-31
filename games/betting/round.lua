@@ -8,6 +8,7 @@ local min_stake = math.max(1, whole(cfg.min_stake, LIMIT) or 10)
 local bonus = whole((cfg.scoring or {}).winner_bonus, LIMIT) or 0
 local question, actual
 local phase, bets, scores = "bet", {}, {}
+local notified_all_bets = false
 local function ballot(id, error_text)
     render_player(id, { type = "betting_control", prompt = question, min = min_stake,
         max = scores[id], bank = scores[id], max_number = LIMIT, error = error_text })
@@ -22,6 +23,7 @@ local function remote()
         buttons = { { id = "resolve", label = "Подвести итоги" } } })
 end
 function on_start()
+    notified_all_bets = false
     local item = questions and #questions > 0 and questions[math.random(#questions)]
     question = (item and item.text) or "Сколько секунд длится последний час уходящего года?"
     actual = (item and whole(item.answer, LIMIT)) or 3600
@@ -51,7 +53,13 @@ function on_player_action(id, payload)
     end
     bets[id] = { guess = guess, stake = stake }
     render_player(id, { type = "text_display", title = "Ставка принята!", text = "Ответ: " .. guess .. " · ставка: " .. stake })
+    local received, total = 0, #players
+    for _ in pairs(bets) do received = received + 1 end
     remote()
+    if received == total and not notified_all_bets then
+        notified_all_bets = true
+        render_host({ type = "text_display", title = "Все ответы получены", text = "Можно подвести итоги." })
+    end
 end
 local function resolve()
     phase = "results"

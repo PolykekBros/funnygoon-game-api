@@ -3,6 +3,7 @@ local scoring = cfg.scoring or {}
 local truth_points = tonumber(scoring.per_truth) or 100
 local bluff_points = tonumber(scoring.per_bluff) or 50
 local phase, answers, votes, answer_index = "input", {}, {}, nil
+local notified_all_answers = false
 
 local function host(buttons, title)
     render_host({ type = "button_grid", title = title, buttons = buttons })
@@ -68,6 +69,7 @@ end
 
 function on_start()
     phase, answers, votes, answer_index = "input", {}, {}, nil
+    notified_all_answers = false
     render_screen({ type = "text_display", title = "Блеф-клуб", text = statement() })
     render_player("*", { type = "text_input", prompt = "Ваш правдоподобный вариант", max_length = 120 })
     host({ { id = "reveal", label = "Показать варианты" } })
@@ -75,11 +77,18 @@ end
 
 function on_player_action(id, payload)
     if phase == "input" and payload.text and payload.text ~= "" then
+        local is_new_answer = answers[id] == nil
         answers[id] = payload.text
         render_player(id, { type = "text_display", title = "Вариант принят", text = "Ждём раскрытия." })
-        render_host({ type = "button_grid", title = "Ответы: " .. tostring((function() local n=0 for _ in pairs(answers) do n=n+1 end return n end)()) .. " из " .. #players, buttons = {
+        local received, total = 0, #players
+        for _ in pairs(answers) do received = received + 1 end
+        render_host({ type = "button_grid", title = received == total and "Все ответы получены!" or "Ответы: " .. received .. " из " .. total, buttons = {
             { id = "reveal", label = "Показать варианты" },
         } })
+        if is_new_answer and received == total and not notified_all_answers then
+            notified_all_answers = true
+            render_host({ type = "text_display", title = "Все ответы получены", text = "Можно показывать варианты." })
+        end
     elseif phase == "vote" and type(payload.choice) == "string" and not votes[id] then
         votes[id] = payload.choice
         render_player(id, { type = "text_display", title = "Голос принят", text = "Ждём остальных." })

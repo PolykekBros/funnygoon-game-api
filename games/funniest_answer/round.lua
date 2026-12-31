@@ -16,6 +16,7 @@ local phase = "input"
 local answers = {}      -- player_id -> text
 local order = {}        -- порядок раскрытия: список player_id
 local votes = {}        -- voter_id -> answer_owner_id
+local notified_all_answers = false
 
 local function question_text()
     if cfg.question then return cfg.question end
@@ -88,6 +89,7 @@ function on_start()
     answers = {}
     order = {}
     votes = {}
+    notified_all_answers = false
     render_screen({ type = "text_display", title = "Самый смешной ответ", text = question_text() })
     host_buttons({ { id = "show", label = "Показать ответы" } })
     render_player("*", { type = "text_input", prompt = "Ваш ответ:", max_length = 120 })
@@ -107,6 +109,10 @@ function on_player_action(player_id, payload)
         render_host({ type = "button_grid", title = status, buttons = {
             { id = "show", label = "Показать ответы" },
         } })
+        if #order == total and not notified_all_answers then
+            notified_all_answers = true
+            render_host({ type = "text_display", title = "Все ответы получены", text = "Можно показывать ответы." })
+        end
     elseif phase == "vote" and payload.choice then
         -- Нельзя голосовать за себя или за несуществующий ответ.
         if not votes[player_id] and payload.choice ~= player_id and answers[payload.choice] then

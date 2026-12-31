@@ -78,8 +78,15 @@ local function show_current()
     })
     -- Варианты: 3 от ведущего + реальный ответ, порядок перемешан.
     local labels = {}
-    for _, o in ipairs(qoptions[owner] or {}) do labels[#labels + 1] = o end
-    labels[#labels + 1] = answers[owner]
+    local answer = answers[owner]
+    local normalized_answer = answer:match("^%s*(.-)%s*$"):lower()
+    for _, option in ipairs(qoptions[owner] or {}) do
+        local normalized_option = option:match("^%s*(.-)%s*$"):lower()
+        if normalized_option ~= normalized_answer then
+            labels[#labels + 1] = option
+        end
+    end
+    labels[#labels + 1] = answer
     labels = shuffled(labels)
     local buttons = {}
     for i, label in ipairs(labels) do

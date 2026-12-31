@@ -367,6 +367,47 @@ fn guess_the_answer_unique_questions_and_auto_awards() {
 }
 
 #[test]
+fn guess_the_answer_removes_matching_host_option() {
+    let e = load(
+        "guess_the_answer",
+        &["p1", "p2"],
+        json!({"questions": [
+            {"text": "Вопрос А?", "options": ["да", "нет", "может быть"]},
+            {"text": "Вопрос Б?", "options": ["1", "2", "3"]}
+        ]}),
+    );
+    e.on_start().unwrap();
+    let start_cmds = e.drain_commands();
+    let mut matching_owner = None;
+    for pid in ["p1", "p2"] {
+        let views = player_views(&start_cmds, pid);
+        let prompt = views.last().unwrap()["prompt"]
+            .as_str()
+            .unwrap();
+        let answer = if prompt == "Вопрос А?" {
+            matching_owner = Some(pid);
+            "да"
+        } else {
+            "ответ"
+        };
+        e.on_player_action(pid, json!({"text": answer})).unwrap();
+        e.drain_commands();
+    }
+
+    e.on_host_action("show", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    let owner = matching_owner.unwrap();
+    let voter = if owner == "p1" { "p2" } else { "p1" };
+    let buttons = guess_buttons(&cmds, voter);
+    let labels: Vec<&str> = buttons
+        .iter()
+        .map(|b| b["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels.len(), 3);
+    assert_eq!(labels.iter().filter(|&&label| label.eq_ignore_ascii_case("да")).count(), 1);
+}
+
+#[test]
 fn guess_the_answer_no_answers_finishes() {
     let e = load("guess_the_answer", &["p1"], guess_config());
     e.on_start().unwrap();

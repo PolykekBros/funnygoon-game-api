@@ -61,8 +61,12 @@ local function resolve()
         if b then
             bank = bank + b.stake
             local distance = math.abs(b.guess - actual)
-            if distance < best then best, winners = distance, {} end
-            if distance == best then winners[#winners + 1] = p.id end
+            if distance < best then
+                best = distance
+                winners = { p.id }
+            elseif distance == best then
+                winners[#winners + 1] = p.id
+            end
         end
     end
     local lines = { "Правильный ответ: " .. actual }

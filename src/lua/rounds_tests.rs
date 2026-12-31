@@ -461,6 +461,29 @@ fn betting_tie_splits_bank() {
 }
 
 #[test]
+fn betting_exact_tie_awards_all_equal_winners() {
+    let e = load_with_scores(
+        "betting",
+        &[("p1", 500), ("p2", 500), ("p3", 500)],
+        json!({"question":"Test", "answer":3600}),
+    );
+    betting_at_stake(&e, &[]);
+    for id in ["p1", "p2"] {
+        e.on_player_action(id, json!({"stake": 100, "guess": 3600}))
+            .unwrap();
+    }
+    e.on_player_action("p3", json!({"stake": 20, "guess": 300}))
+        .unwrap();
+    e.drain_commands();
+
+    e.on_host_action("resolve", json!({})).unwrap();
+    assert_eq!(
+        sorted_scores(&e.drain_commands()),
+        vec![("p1".into(), 10), ("p2".into(), 10), ("p3".into(), -20)]
+    );
+}
+
+#[test]
 fn betting_nearest_wins_without_exact_answer() {
     let e = load_with_scores(
         "betting",

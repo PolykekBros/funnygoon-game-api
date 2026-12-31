@@ -28,23 +28,6 @@ local function host_buttons(buttons)
     render_host({ type = "button_grid", buttons = buttons })
 end
 
-local function reveal_storyteller_result()
-    if phase ~= "story" or not storyteller_confirmed then return end
-    phase = "vote"
-    local owner = queue[story_idx]
-    render_screen({ type = "text_display", title = "Результат", text = "Рассказчик говорит: " .. (truth or "неизвестно") })
-    render_player("*", { type = "text_display", title = "Результат", text = "Правильный ответ показан на экране." })
-    for _, p in ipairs(players) do
-        if p.id ~= owner then
-            render_player(p.id, { type = "button_grid", title = "Кем была история?", buttons = {
-                { id = "truth", label = "Правда" },
-                { id = "lie", label = "Ложь" },
-            } })
-        end
-    end
-    host_buttons({ { id = "tally", label = "Начислить очки" } })
-end
-
 local function player_name(id)
     for _, p in ipairs(players) do
         if p.id == id then return p.name end
@@ -65,6 +48,7 @@ local function award_buttons(extra)
     else
         buttons[#buttons + 1] = { id = "next", label = "К итогам раунда" }
     end
+
     for _, p in ipairs(players) do
         buttons[#buttons + 1] = { id = "plus:" .. p.id, label = p.name .. " +" .. PER_GUESS }
         buttons[#buttons + 1] = { id = "minus:" .. p.id, label = p.name .. " −" .. PER_GUESS }
@@ -101,11 +85,8 @@ local function start_vote()
     phase = "vote"
     votes = {}
     local owner = storyteller()
-    render_screen({ type = "text_display", title = "Правда или ложь?", text = "Голосуйте на телефонах!" })
-    host_buttons({
-        { id = "truth", label = "Это ПРАВДА" },
-        { id = "lie", label = "Это ЛОЖЬ" },
-    })
+    render_screen({ type = "text_display", title = "Голосование", text = "Выберите свой вариант на телефоне." })
+    host_buttons({ { id = "result", label = "Показать результат" } })
     for _, p in ipairs(players) do
         if p.id ~= owner then
             render_player(p.id, { type = "button_grid", buttons = {
@@ -113,6 +94,7 @@ local function start_vote()
                 { id = "lie", label = "Ложь" },
             } })
         end
+
     end
 end
 
@@ -128,6 +110,7 @@ local function reveal(kind)
             add_score(pid, PER_GUESS)
             correct = correct + 1
         end
+
     end
     render_screen({ type = "text_display", title = label, text = "Угадали: " .. correct .. " из " .. (function()
         local n = 0
@@ -135,6 +118,25 @@ local function reveal(kind)
         return n
     end)() })
     render_player("*", { type = "text_display", title = label, text = "Смотрите итоги на экране" })
+    award_buttons({})
+end
+
+local function reveal_storyteller_result()
+    if phase ~= "vote" or not storyteller_confirmed then return end
+    phase = "award"
+    local expected = truth == "правду" and "truth" or "lie"
+    local correct, total = 0, 0
+    for pid, vote in pairs(votes) do
+        total = total + 1
+        if vote == expected then
+            add_score(pid, PER_GUESS)
+            correct = correct + 1
+        end
+    end
+    play_sound(expected == "truth" and "reveal" or "fail")
+    local label = expected == "truth" and "ПРАВДА!" or "ЛОЖЬ!"
+    render_screen({ type = "text_display", title = "Рассказчик говорит: " .. truth, text = label .. " Угадали: " .. correct .. " из " .. total .. "." })
+    render_player("*", { type = "text_display", title = label, text = "Смотрите итоги на экране." })
     award_buttons({})
 end
 
@@ -156,26 +158,25 @@ function on_start()
 end
 
 function on_player_action(player_id, payload)
-    if phase == "story" and (payload.choice == "story_truth" or payload.choice == "story_lie" or payload.choice == "truth" or payload.choice == "lie") then
-        if player_id == storyteller() then
-            storyteller_confirmed = true
-            truth = (payload.choice == "story_truth" or payload.choice == "truth") and "правду" or "ложь"
-            render_player(player_id, { type = "text_display", title = "Ответ принят", text = "Ведущий может показать результат." })
-            host_buttons({ { id = "result", label = "Результат" } })
-        end
-    elseif phase == "vote" and (payload.choice == "truth" or payload.choice == "lie") then
-        if player_id ~= storyteller() then
-            votes[player_id] = payload.choice
-            render_player(player_id, { type = "text_display", title = "Голос принят!", text = "Ждём разоблачения…" })
-        end
+    if phase == "story" and player_id == storyteller() and
+        (payload.choice == "story_truth" or payload.choice == "story_lie" or payload.choice == "truth" or payload.choice == "lie") then
+        storyteller_confirmed = true
+        truth = (payload.choice == "story_truth" or payload.choice == "truth") and "правду" or "ложь"
+    elseif phase == "vote" and player_id == storyteller() and
+        (payload.choice == "story_truth" or payload.choice == "story_lie" or payload.choice == "truth" or payload.choice == "lie") then
+        storyteller_confirmed = true
+        truth = (payload.choice == "story_truth" or payload.choice == "truth") and "правду" or "ложь"
+    elseif phase == "vote" and (payload.choice == "truth" or payload.choice == "lie") and player_id ~= storyteller() then
+        if not votes[player_id] then votes[player_id] = payload.choice end
+        render_player(player_id, { type = "text_display", title = "Голос принят!", text = "Ждём разоблачения…" })
     end
 end
 
 function on_host_action(action, payload)
-    if (action == "result" or action == "vote") and phase == "story" and storyteller_confirmed then
+    if (action == "result" or action == "vote") and phase == "story" then
+        start_vote()
+    elseif action == "result" and phase == "vote" and storyteller_confirmed then
         reveal_storyteller_result()
-    elseif action == "tally" and phase == "vote" then
-        reveal(truth == "правду" and "truth" or "lie")
     elseif (action == "truth" or action == "lie") and phase == "vote" then
         reveal(action)
     elseif action:sub(1, 5) == "plus:" then
@@ -183,7 +184,7 @@ function on_host_action(action, payload)
     elseif action:sub(1, 6) == "minus:" then
         add_score(action:sub(7), -PER_GUESS)
     elseif action == "next" and (phase == "story" or phase == "award") then
-        if phase == "story" and not storyteller_confirmed then return end
+        if phase == "story" then return end
         if story_idx < #queue then
             story_idx = story_idx + 1
             show_story()

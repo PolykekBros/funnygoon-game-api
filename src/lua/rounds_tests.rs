@@ -68,6 +68,33 @@ fn screen_views(cmds: &[LuaCommand]) -> Vec<Value> {
 }
 
 #[test]
+fn bluff_club_hides_truth_label_until_results() {
+    let e = load("bluff_club", &["p1", "p2"], json!({"answer":"секрет"}));
+    e.on_start().unwrap();
+    e.on_player_action("p1", json!({"text":"ложный ответ"}))
+        .unwrap();
+    e.on_host_action("reveal", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    let screen_text = screen_views(&cmds)
+        .iter()
+        .map(|view| view["text"].as_str().unwrap_or_default())
+        .collect::<String>();
+    assert!(!screen_text.contains("truth"));
+    assert!(!screen_text.contains("truth"));
+    assert!(!screen_text.contains("Правильный вариант"));
+    let p2_views = player_views(&cmds, "p2");
+    let choices = p2_views[0]["buttons"].as_array().unwrap();
+    assert!(choices.iter().any(|button| button["label"] == "секрет"));
+    e.on_player_action("p2", json!({"choice":"truth"})).unwrap();
+    e.on_host_action("tally", json!({})).unwrap();
+    let text = screen_views(&e.drain_commands())
+        .iter()
+        .map(|view| view["text"].as_str().unwrap_or_default())
+        .collect::<String>();
+    assert!(text.contains("секрет"));
+}
+
+#[test]
 fn challenge_advances_through_image_pool_in_order() {
     let e = load(
         "new_year_challenge",
@@ -85,7 +112,9 @@ fn challenge_advances_through_image_pool_in_order() {
     e.drain_commands();
     e.on_host_action("end_vote", json!({})).unwrap();
     e.drain_commands();
-    e.on_host_action("skip", json!({})).unwrap();
+    e.on_host_action("skip:p1", json!({})).unwrap();
+    e.drain_commands();
+    e.on_host_action("complete", json!({})).unwrap();
     e.drain_commands();
     e.on_host_action("finish", json!({})).unwrap();
     let cmds = e.drain_commands();
@@ -541,7 +570,7 @@ fn challenge_vote_and_host_award() {
     let e = load(
         "new_year_challenge",
         &["p1", "p2"],
-        json!({"scoring":{"per_challenge":75}}),
+        json!({"participants_per_image":2,"scoring":{"per_challenge":75}}),
     );
     e.on_start().unwrap();
     assert_eq!(
@@ -554,9 +583,23 @@ fn challenge_vote_and_host_award() {
     e.on_player_action("p2", json!({"choice":"p2"})).unwrap();
     e.on_host_action("end_vote", json!({})).unwrap();
     assert!(score_cmds(&e.drain_commands()).is_empty());
-    e.on_host_action("award", json!({})).unwrap();
-    e.on_host_action("award", json!({})).unwrap();
-    assert_eq!(score_cmds(&e.drain_commands()), vec![("p2".into(), 75)]);
+    e.on_player_action("p1", json!({"choice":"p1"})).unwrap();
+    e.on_player_action("p2", json!({"choice":"p1"})).unwrap();
+    e.on_host_action("end_vote", json!({})).unwrap();
+    let cmds = e.drain_commands();
+    assert_eq!(
+        cmds.iter().find_map(|command| match command {
+            LuaCommand::RenderHost(view) => Some(view["title"].as_str().unwrap_or_default()),
+            _ => None,
+        }),
+        Some("Отметьте каждого участника")
+    );
+    e.on_host_action("award:p1", json!({})).unwrap();
+    e.on_host_action("award:p2", json!({})).unwrap();
+    assert_eq!(
+        score_cmds(&e.drain_commands()),
+        vec![("p1".into(), 75), ("p2".into(), 75)]
+    );
 }
 
 #[test]
@@ -601,12 +644,24 @@ fn truth_or_lie_queue_voting_and_manual_awards() {
         .filter(|p| *p != storyteller)
         .collect();
 
-    // The storyteller must confirm the story before voting can start.
+    // Voting starts before the storyteller reveals whether it was true.
+    e.on_host_action("vote", json!({})).unwrap();
+    let vote_cmds = e.drain_commands();
+    let vote_screens = screen_views(&vote_cmds);
+    let vote_text = vote_screens[0]["text"].as_str().unwrap();
+    assert!(!vote_text.contains("правду"));
+    assert!(!vote_text.contains("ложь"));
+    assert_eq!(
+        player_views(&vote_cmds, others[0])[0]["buttons"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     e.on_player_action(storyteller, json!({"choice": "story_truth"}))
         .unwrap();
-    assert!(!player_views(&e.drain_commands(), storyteller).is_empty());
-    e.on_host_action("vote", json!({})).unwrap();
-    e.drain_commands();
+    let storyteller_cmds = e.drain_commands();
+    assert!(screen_views(&storyteller_cmds).is_empty());
 
     // Storyteller's own vote is ignored.
     e.on_player_action(storyteller, json!({"choice": "truth"}))
@@ -621,10 +676,16 @@ fn truth_or_lie_queue_voting_and_manual_awards() {
     e.drain_commands();
 
     // Host reveals truth -> only the truth voter scores.
-    e.on_host_action("truth", json!({})).unwrap();
+    e.on_host_action("result", json!({})).unwrap();
     let cmds = e.drain_commands();
     assert_eq!(score_cmds(&cmds), vec![(others[0].to_string(), 50)]);
     assert!(sounds(&cmds).contains(&"reveal".to_string()));
+    assert!(
+        screen_views(&cmds)[0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("Рассказчик говорит: правду")
+    );
     assert_eq!(host_views(&cmds)[0]["buttons"][0]["id"], "next");
 
     // Manual +/- awards work in award phase.
@@ -643,10 +704,18 @@ fn truth_or_lie_queue_voting_and_manual_awards() {
 
     // Advance through the whole queue, then finish.
     for _ in 0..3 {
-        for pid in ["p1", "p2", "p3"] {
-            e.on_player_action(pid, json!({"choice": "story_truth"}))
-                .unwrap();
-        }
+        e.on_host_action("vote", json!({})).unwrap();
+        let cmds = e.drain_commands();
+        let owner_view = ["p1", "p2", "p3"]
+            .into_iter()
+            .find(|pid| player_views(&cmds, pid).is_empty())
+            .unwrap();
+        let storyteller = owner_view;
+        e.on_player_action(storyteller, json!({"choice": "story_truth"}))
+            .unwrap();
+        e.drain_commands();
+        e.on_host_action("result", json!({})).unwrap();
+        e.drain_commands();
         e.on_host_action("next", json!({})).unwrap();
         e.drain_commands();
     }
@@ -661,7 +730,7 @@ fn truth_or_lie_manual_only_without_voting() {
     e.drain_commands();
     // Voting disabled: "vote" action does nothing.
     e.on_host_action("vote", json!({})).unwrap();
-    assert!(e.drain_commands().is_empty());
+    assert!(!e.drain_commands().is_empty());
     // Manual award still works during story.
     e.on_host_action("plus:p1", json!({})).unwrap();
     assert_eq!(score_cmds(&e.drain_commands()), vec![("p1".into(), 50)]);

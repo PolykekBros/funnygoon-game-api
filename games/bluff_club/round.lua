@@ -2,7 +2,7 @@ local cfg = config or {}
 local scoring = cfg.scoring or {}
 local truth_points = tonumber(scoring.per_truth) or 100
 local bluff_points = tonumber(scoring.per_bluff) or 50
-local phase, answers, votes = "input", {}, {}
+local phase, answers, votes, answer_index = "input", {}, {}, nil
 
 local function host(buttons, title)
     render_host({ type = "button_grid", title = title, buttons = buttons })
@@ -14,14 +14,23 @@ end
 
 local function reveal()
     phase = "vote"
-    local lines = { statement() }
-    for id, answer in pairs(answers) do lines[#lines + 1] = "fake:" .. id .. " — " .. answer end
-    lines[#lines + 1] = "truth — " .. (cfg.answer or "снежного эльфа")
+    local answer_ids = {}
+    for id in pairs(answers) do answer_ids[#answer_ids + 1] = id end
+    table.sort(answer_ids)
+    answer_index = #answer_ids + 1
+    local choices = {}
+    for _, id in ipairs(answer_ids) do choices[#choices + 1] = answers[id] end
+    choices[#choices + 1] = cfg.answer or "снежного эльфа"
+    for i = #choices, 2, -1 do
+        local j = math.random(i)
+        choices[i], choices[j] = choices[j], choices[i]
+    end
+    local lines = { statement(), table.concat(choices, "\n\n") }
     render_screen({ type = "text_display", title = "Варианты ответа", text = table.concat(lines, "\n\n") })
     for _, p in ipairs(players) do
-        local buttons = { { id = "truth", label = "Правильный вариант" } }
-        for id, answer in pairs(answers) do
-            if id ~= p.id then buttons[#buttons + 1] = { id = "fake:" .. id, label = answer } end
+        local buttons = {}
+        for _, answer in ipairs(choices) do
+            buttons[#buttons + 1] = { id = answer == (cfg.answer or "снежного эльфа") and "truth" or "fake:" .. answer, label = answer }
         end
         render_player(p.id, { type = "button_grid", title = "Кто сказал правду?", buttons = buttons })
     end
@@ -33,12 +42,24 @@ local function tally()
     local truth_votes, bluff_votes = 0, {}
     for _, choice in pairs(votes) do
         if choice == "truth" then truth_votes = truth_votes + 1
-        else local id = choice:sub(6); bluff_votes[id] = (bluff_votes[id] or 0) + 1 end
+        elseif choice:sub(1, 5) == "fake:" then
+            local answer = choice:sub(6)
+            for id, submitted in pairs(answers) do
+                if submitted == answer then bluff_votes[id] = (bluff_votes[id] or 0) + 1 end
+            end
+        end
     end
     for id, count in pairs(bluff_votes) do add_score(id, count * bluff_points) end
     for id, choice in pairs(votes) do if choice == "truth" then add_score(id, truth_points) end end
     local lines = { "Правильный ответ: " .. (cfg.answer or "снежного эльфа"), "Правду угадали: " .. truth_votes }
-    for id, count in pairs(bluff_votes) do lines[#lines + 1] = answers[id] .. " — купились: " .. count end
+    for _, id in ipairs((function()
+        local ids = {}
+        for answer_id in pairs(bluff_votes) do ids[#ids + 1] = answer_id end
+        table.sort(ids)
+        return ids
+    end)()) do
+        lines[#lines + 1] = answers[id] .. " — купились: " .. bluff_votes[id]
+    end
     local text = table.concat(lines, "\n")
     render_screen({ type = "text_display", title = "Итоги Блеф-клуба", text = text })
     render_player("*", { type = "text_display", title = "Итоги", text = text })
@@ -46,7 +67,7 @@ local function tally()
 end
 
 function on_start()
-    phase, answers, votes = "input", {}, {}
+    phase, answers, votes, answer_index = "input", {}, {}, nil
     render_screen({ type = "text_display", title = "Блеф-клуб", text = statement() })
     render_player("*", { type = "text_input", prompt = "Ваш правдоподобный вариант", max_length = 120 })
     host({ { id = "reveal", label = "Показать варианты" } })
